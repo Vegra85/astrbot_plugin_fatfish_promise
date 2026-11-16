@@ -2,7 +2,7 @@ name: astrbot_plugin_fatfish_promise
 display_name: 鱼力max · 说到做到
 desc: 机器人答应「明天提醒你」就到点去做，说「我去睡了」就不冒泡，用它自己的口吻。细节和配置见 README。
 short_desc: 答应了就到点去做，说去睡就不冒泡
-version: v0.1.1
+version: v0.1.2
 author: Vegra85
 repo: https://github.com/Vegra85/astrbot_plugin_fatfish_promise
 license: MIT

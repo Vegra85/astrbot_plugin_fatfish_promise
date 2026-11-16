@@ -51,7 +51,7 @@ from .modules.bridge import Bridge
 from .modules.runner import Runner
 
 PLUGIN_NAME = "astrbot_plugin_fatfish_promise"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 TAG = "[说到做到]"
 GATE_PRIORITY = sys.maxsize - 10
 REQ_PRIORITY = 30

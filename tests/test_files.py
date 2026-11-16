@@ -77,7 +77,7 @@ check(meta.get("display_name") == "鱼力max · 说到做到", "display_name")
 first = meta.get("desc", "").split("。")[0]
 check(len(first) <= 40 and meta.get("desc", "").endswith("细节和配置见 README。"), f"desc：第一句 {len(first)} 字（≤ 40）写痛点，最后「细节和配置见 README。」")
 check(0 < len(meta.get("short_desc", "")) <= 20, f"short_desc {len(meta.get('short_desc', ''))} 字（≤ 20）")
-check(meta.get("version") == "v0.1.1" and meta.get("author") == "Vegra85" and meta.get("license") == "MIT", "版本 / 作者 / 许可")
+check(meta.get("version") == "v0.1.2" and meta.get("author") == "Vegra85" and meta.get("license") == "MIT", "版本 / 作者 / 许可")
 check(re.search(r'^VERSION = "(.+)"$', main_src, re.M).group(1) == meta.get("version", "").lstrip("v"), "main.py 里的版本号 = metadata 的版本号")
 check(meta.get("repo") == "https://github.com/Vegra85/astrbot_plugin_fatfish_promise" and meta.get("social_link") == "https://github.com/Vegra85", "repo / social_link")
 check(meta.get("category") == "生活" and meta.get("astrbot_version") == ">=4.29,<5", "category 生活、AstrBot ≥ 4.29")
@@ -85,14 +85,14 @@ check("aiocqhttp" in tags and {"鱼力max", "大肥鱼", "DeepSeek"} <= set(tags
 check("Copyright (c) 2026 Vegra85" in (d / "LICENSE").read_text(encoding="utf-8"), "LICENSE：MIT，2026 Vegra85")
 cl = (d / "CHANGELOG.md").read_text(encoding="utf-8")
 check(cl.startswith("# 更新日志") and "## v0.1.0（2026-11-08）" in cl, "CHANGELOG 格式")
-check(cl.startswith("# 更新日志\n\n## v0.1.1（2026-11-10）\n"), "CHANGELOG 最上面是这一版（v0.1.1）")
+check(cl.startswith("# 更新日志\n\n## v0.1.2（2026-11-16）\n"), "CHANGELOG 最上面是这一版（v0.1.1）")
 check(not (d / "requirements.txt").exists(), "不要第三方库（没有 requirements.txt）")
 
 print("\n[3 README 第一屏]")
 rd = (d / "README.md").read_text(encoding="utf-8")
 rd = re.sub(r"(?m)^## [^\w\s]+ ", "## ", rd)  # 标题前的 emoji 不算（11-09 README 风格）
 check(rd.startswith("# 鱼力max · 说到做到\n"), "标题")
-check("**鱼力max 系列（鱼有分寸）**" in rd and "[说到做到](https://github.com/Vegra85/astrbot_plugin_fatfish_promise)" in rd, "系列那一行带上自己")
+check("**鱼力max 系列 · 九颗鱼珠（鱼有分寸）**" in rd and "**说到做到**" in rd.split("\n", 3)[2], "系列那一行带上自己（11-11 起九颗鱼珠：自己加粗、不带链接）")
 order = ["## 30 秒装好", "## 和哪些插件能一起装", "## 常见问题", "## 工作原理", "## 全部配置", "## 已知限制", "## 测试", "## 鱼力max 全家福"]
 pos = [rd.find(x) for x in order]
 check(all(p > 0 for p in pos) and pos == sorted(pos), "章节照模板的顺序", list(zip(order, pos, strict=False)))

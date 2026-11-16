@@ -1,6 +1,6 @@
 # 鱼力max · 说到做到
 
-> **鱼力max 系列（鱼有分寸）**：[活人感](https://github.com/Vegra85/astrbot_plugin_fatfish_alive) · [认 AI](https://github.com/Vegra85/astrbot_plugin_fatfish_aiguard) · [看图懂梗](https://github.com/Vegra85/astrbot_plugin_fatfish_seememe) · [法庭](https://github.com/Vegra85/astrbot_plugin_fatfish_court) · [说到做到](https://github.com/Vegra85/astrbot_plugin_fatfish_promise) —— 每个都能单独用，一起装自动让路。作者 Vegra85；跟市场上其他叫「大肥鱼」的插件无关。
+> **鱼力max 系列 · 九颗鱼珠（鱼有分寸）**：会聊 [活人感](https://github.com/Vegra85/astrbot_plugin_fatfish_alive) · [掉线补回](https://github.com/Vegra85/astrbot_plugin_fatfish_catchup) ｜ 会看 [看图懂梗](https://github.com/Vegra85/astrbot_plugin_fatfish_seememe) · [表情包懂你](https://github.com/Vegra85/astrbot_plugin_fatfish_sticker) · [认 AI](https://github.com/Vegra85/astrbot_plugin_fatfish_aiguard) ｜ 会记 **说到做到** · [记忆卫生](https://github.com/Vegra85/astrbot_plugin_fatfish_memhyg) ｜ 守规矩 [法庭](https://github.com/Vegra85/astrbot_plugin_fatfish_court) · [群管说了算](https://github.com/Vegra85/astrbot_plugin_fatfish_groupadmin) —— 每个都能单独用，一起装自动让路；集齐九颗召唤神鱼。作者 Vegra85；跟市场上其他叫「大肥鱼」的插件无关。
 
 > **0.1.1 试用版**：功能都做齐了、测试都过了，但还没在真群里长期跑过。用着觉得哪里不对，请看文末「反馈」告诉我。
 
@@ -10,12 +10,13 @@
 
 | | |
 |---|---|
-| [🚀 30 秒装好](#-30-秒装好) | [🧩 和哪些插件能一起装](#-和哪些插件能一起装) |
-| [❓ 常见问题](#-常见问题) | [🧠 工作原理](#-工作原理) |
-| [🔧 全部配置](#-全部配置) | [🚧 已知限制](#-已知限制) |
-| [🧪 测试](#-测试) | [💬 反馈](#-反馈) |
-| [🐟 鱼力max 全家福](#-鱼力max-全家福) |  |
+| [🚀 30 秒装好](#install) | [🧩 和哪些插件能一起装](#coexist) |
+| [❓ 常见问题](#faq) | [🧠 工作原理](#how) |
+| [🔧 全部配置](#config) | [🚧 已知限制](#limits) |
+| [🧪 测试](#tests) | [💬 反馈](#feedback) |
+| [🐟 鱼力max 全家福](#family) |  |
 
+<a id="install"></a>
 ## 🚀 30 秒装好
 
 1. 插件市场搜「鱼力max」或「说到做到」→ 装 → 重启 AstrBot。
@@ -26,6 +27,7 @@
    - **只在哪些群管**（总开关和范围 → 只在这些群管）：留空 = 所有群。
 3. 哪里看效果：WebUI → 插件 → 鱼力max · 说到做到 → 打开页面（接下来要做的、做过的、没做成的、正在生效的约束，能取消、标做完、让它回来）；群里发 `/说到做到` 看机器人答应你的事；日志里搜 `[说到做到]`。
 
+<a id="coexist"></a>
 ## 🧩 和哪些插件能一起装
 
 | 插件 | 一起装会怎样 |
@@ -37,6 +39,7 @@
 | 表情包管理（meme_manager） | 机器人说了「不发表情包了」：这期间它配的表情包在发出去之前拿掉（混在消息里的、发完另外补发的都管），让模型自己找表情的那个工具这一轮也拿掉。 |
 | AstrBot 自带的主动回复 | 机器人睡着 / 离开 / 潜水时主动回复也不接；说了「少说两句」时只回 @ 它的。 |
 
+<a id="faq"></a>
 ## ❓ 常见问题
 
 > [!TIP]
@@ -62,6 +65,7 @@ QQ 掉线、机器人在重启、QQ 拒收：1 小时内越隔越久地再试（
 **时间按哪里算？私聊管不管？**
 默认按北京时间（不用装 tzdata），配置里能改成别的时区。私聊默认也管：私聊里答应的到点私聊发给他；私聊里它说了「我去睡了」以后，他再来找它照常回（选了硬睡档才真的不回）。群里答应的默认在原来的群里 @ 他，他自己说「私聊提醒我」才私聊发（不是好友发不出去时退回群里 @ 他）。
 
+<a id="how"></a>
 ## 🧠 工作原理
 
 > [!NOTE]
@@ -106,6 +110,7 @@ QQ 掉线、机器人在重启、QQ 拒收：1 小时内越隔越久地再试（
 
 **存在哪**：`data/plugin_data/astrbot_plugin_fatfish_promise/promise.json`，重启不丢；文件坏了会改名留着，不拿空表覆盖。
 
+<a id="config"></a>
 ## 🔧 全部配置
 
 **总开关和范围（basic）**
@@ -161,6 +166,7 @@ QQ 掉线、机器人在重启、QQ 拒收：1 小时内越隔越久地再试（
 
 **指令**：`/说到做到`（看机器人答应你的事）、`/说到做到 取消 <编号>`（只有本人或管理员）；管理员：`/说到做到 全部`、`/说到做到 叫醒`（让它在这个群 / 私聊里回来）。群里发的指令只列这个群的事、不带 QQ 号；`/说到做到 全部` 在群里只列本群的，跨对话的（别的群、别人私聊里的）要私聊机器人发才看得到；在群里取消一件别处答应的，回话里不带它的内容。
 
+<a id="limits"></a>
 ## 🚧 已知限制
 
 - 跟活人感一起装时，「只从真发出去的字里认」靠的是活人感叫停 / 刹车后留在这条消息上的记号；它没留记号的情况（比如别的插件把话截断了）还是按整段认。这一条还没在真群里长期跑过。
@@ -175,6 +181,7 @@ QQ 掉线、机器人在重启、QQ 拒收：1 小时内越隔越久地再试（
 - 「明确发不了」靠 NapCat 的好友列表和「机器人被禁言到几点」来判断，查不到时当成能发，发的时候再按 QQ 的报错分（报错里认不出原因的按「过会儿再试」算）。
 - 重启时正在后台抽取的那一句会丢（只丢那一句）；「同一个地方隔 20 秒」的记录在内存里，重启后从头算。
 
+<a id="tests"></a>
 ## 🧪 测试
 
 ```
@@ -193,20 +200,30 @@ python tests/e2e_astrbot.py     # 真 AstrBot（4.29.4）+ 假 QQ + 假模型的
 
 单测不用装 AstrBot，Python 3.10 ~ 3.13 都跑过；端到端要装了 astrbot 的 Python，另外要 aiohttp、pyjwt、websockets。端到端只在临时文件夹里跑、不连外网，旁边有认 AI 插件就一起装上测（`--alone` 不装）。端到端用一个测试用的环境变量把插件的「现在几点」拨快（`FATFISH_PROMISE_TEST=1` 时面板接口才让拨，平时拨不了）。
 
+<a id="feedback"></a>
 ## 💬 反馈
 
 - 遇到问题、有想法：GitHub 提 issue → https://github.com/Vegra85/astrbot_plugin_fatfish_promise/issues
 - 或者来 QQ 群 743856783（鱼力max部署交流群）直接说
 - 报问题时带上：AstrBot 版本、插件版本（WebUI 的插件列表里能看到）、大概几点出的事、日志里相关的那几行（发之前把 QQ 号和 key 抹掉）
 
+<a id="family"></a>
 ## 🐟 鱼力max 全家福
 
-| 插件 | 装它如果你… | 解决什么 |
-|---|---|---|
-| [鱼力max · 活人感](https://github.com/Vegra85/astrbot_plugin_fatfish_alive) | 嫌机器人一条一条机械地回、人人说话都接、花钱太快 | 连发攒一攒再回、没 @ 也会接话、该闭嘴时闭嘴、花多了少说 |
-| [鱼力max · 认 AI](https://github.com/Vegra85/astrbot_plugin_fatfish_aiguard) | 群里还有别人家的机器人，两条鱼互聊个没完 | 不用填名单，自己认出别家 AI、刹住对聊 |
-| [鱼力max · 看图懂梗](https://github.com/Vegra85/astrbot_plugin_fatfish_seememe) | 群友发梗图它看不懂、认不出图里是它自己 | 回话前先看懂字、画面、梗，谐音梗也查 |
-| [鱼力max · 法庭](https://github.com/Vegra85/astrbot_plugin_fatfish_court) | 机器人一句气话就拉黑人、被人一说就乱认错 | 先核对再认错、只有红线才立案、判了才冷却，能申诉 |
-| [鱼力max · 说到做到](https://github.com/Vegra85/astrbot_plugin_fatfish_promise) | 机器人嘴上答应「明天提醒你」「我去睡了」，转头就忘、说完接着聊 | 答应了到点去做（群里 @ 人），说去睡就不再冒泡（有人找照常回），没做成的记着欠一个道歉 |
+九个插件就是九颗「鱼珠」：每颗单独装都能用，一起装会自动让路、不打架。
+
+**集齐九颗，召唤神鱼** —— 一条会接话、看得懂梗、记得住事、守得住规矩，还知道什么时候该闭嘴的鱼。（神鱼不负责实现愿望，只负责不刷屏。）
+
+| 鱼珠 | 插件 | 装它如果你… | 解决什么 |
+|---|---|---|---|
+| ① 会聊 | [鱼力max · 活人感](https://github.com/Vegra85/astrbot_plugin_fatfish_alive) | 嫌机器人一条一条机械地回、人人说话都接、花钱太快 | 连发攒一攒再回、没 @ 也会接话、该闭嘴时闭嘴、花多了少说 |
+| ② 会聊 | [鱼力max · 掉线补回](https://github.com/Vegra85/astrbot_plugin_fatfish_catchup) | 重启、掉线、模型出错时，找它的话石沉大海 | 恢复后自己翻记录，把冲它说的、没回的按对话补回一次 |
+| ③ 会看 | [鱼力max · 看图懂梗](https://github.com/Vegra85/astrbot_plugin_fatfish_seememe) | 群友发梗图它看不懂、认不出图里是它自己 | 回话前先看懂字、画面、梗，谐音梗也查 |
+| ④ 会看 | [鱼力max · 表情包懂你](https://github.com/Vegra85/astrbot_plugin_fatfish_sticker) | 表情包插件只会按分类随机发，发得牛头不对马嘴 | 从群友怎么用学意思，回话时挑对的那张，不刷屏 |
+| ⑤ 会看 | [鱼力max · 认 AI](https://github.com/Vegra85/astrbot_plugin_fatfish_aiguard) | 群里还有别人家的机器人，两条鱼互聊个没完 | 不用填名单，自己认出别家 AI、刹住对聊 |
+| ⑥ 会记 | [鱼力max · 说到做到](https://github.com/Vegra85/astrbot_plugin_fatfish_promise)（就是这颗） | 机器人嘴上答应「明天提醒你」「我去睡了」，转头就忘、接着冒泡 | 答应的事到点用它自己的口吻去做，说去睡就真不冒泡 |
+| ⑦ 会记 | [鱼力max · 记忆卫生](https://github.com/Vegra85/astrbot_plugin_fatfish_memhyg) | 记忆插件什么都往里塞，揣测当事实、「明天」过几天还是明天 | 只记事实、日期落地、新说法取代旧的、会淡会忘，用户自己能看能删 |
+| ⑧ 守规矩 | [鱼力max · 法庭](https://github.com/Vegra85/astrbot_plugin_fatfish_court) | 机器人一句气话就拉黑人、被人一说就乱认错 | 先核对再认错、只有红线才立案、判了才冷却，能申诉 |
+| ⑨ 守规矩 | [鱼力max · 群管说了算](https://github.com/Vegra85/astrbot_plugin_fatfish_groupadmin) | 群主喊它安静它不听，群友嫌它烦也没办法 | 群主 / 管理员说安静就安静，群友「别接我的话」只对他，被禁言就不发 |
 
 觉得有用请点个 Star，市场里点个「喜欢」—— 这两样决定新用户能不能看到它。
