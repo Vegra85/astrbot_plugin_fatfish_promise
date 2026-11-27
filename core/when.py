@@ -14,6 +14,16 @@
 「下个月 5 号」记成这个月 5 号、「周末早上 9 点」记成明早、「三天后早上 8 点」记成三天后的此刻、「下个月第二个周五」记成这周五。
 现在：下个月 / 这个月几号、月底、周末、N 天后 + 几点、明年 / 今年 + 几月几号 落到对的那天；
 句子里还有没用上的日子词（下周、上周三、月初、第二个周五、国庆节、3 个月后……）→ 一律 None，不拿剩下的半截凑一个日子。
+
+（11-27 promise-04）每隔多久、一共几次、到哪天为止：
+  - interval_of：「每隔 30 分钟」「每两小时」「每隔一个半小时」「每个半小时」「每小时」→ 分钟数（repeat = interval）；
+    只认分钟 / 小时 / 刻钟（「每两天」「每隔一周」不算间隔）；「两三个小时」「1 到 2 小时」「几分钟」这种说不清的 → None；
+  - spans_of：「连续 7 天」「连续 4 周」「连续 3 个月」「一共 3 次」「到 15 号为止」「直到下周五」→ 次数 / 截止
+    （截止 = 那一天结束；表里存「那天的第二天 0 点」）；strip_spans / strip_interval 把这几段从时间说法里去掉再算第一次是几点
+    （不然「到 15 号为止」的「15 号」会被当成第一次的日子）；
+  - next_interval：间隔重复的下一次（按 due + k × 间隔 算，不一圈一圈地加）；in_night / night_end：夜里（hold 的
+    night_from ~ wake_hour）的那几次顺延到起床（wake_hour 点整）；repeat_text / left_text：「每 2 小时」「还剩 3 次」「到 11-15 为止」。
+  不做法定节假日（「工作日」照旧是周一到周五）。
 """
 
 import re
@@ -114,6 +124,7 @@ CLEAR_TIME = re.compile(
     r"|(下下|下个?|这个?|本)?(周|星期|礼拜)[1-7日天一二三四五六]|\d{1,2}\s*[-/月]\s*\d{1,2}"
     r"|(?<![\d.])\d{1,2}\s*[号日](?![子常记])"
     r"|每天|每晚|每早|每周|每星期|每月|每年|工作日"
+    r"|每\s*(?:隔\s*)?(?:个\s*)?(?:小时|钟头)"  # （promise-04）「每小时」「每个小时」：没带数也是说清楚了的间隔
 )
 
 
@@ -440,8 +451,11 @@ def parse_when(at=None, mins=None, now=None, tz=None):
         return None
 
 
-def advance(due, rep, tz=None, dom=None):
-    """重复的下一次（同一个钟点）。dom：每月 / 每年的原来是几号（31 号过了二月还回到 31 号）"""
+def advance(due, rep, tz=None, dom=None, every=None):
+    """重复的下一次（同一个钟点）。dom：每月 / 每年的原来是几号（31 号过了二月还回到 31 号）；
+    every：（promise-04）每隔多久的（rep = interval）隔几分钟"""
+    if rep == "interval":
+        return float(due) + max(60.0, float(every) * 60) if every else None
     tz = tz or BEIJING
     d = dt(due, tz)
     dd = d.day
@@ -466,8 +480,10 @@ def advance(due, rep, tz=None, dom=None):
     return n.timestamp()
 
 
-def next_after(due, rep, now, tz=None, dom=None):
-    """重复的：下一个还没到的那次（机器人关了好几天，中间那几次就算了）"""
+def next_after(due, rep, now, tz=None, dom=None, every=None):
+    """重复的：下一个还没到的那次（机器人关了好几天，中间那几次就算了）。每隔多久的（interval）一步算出来（next_interval）"""
+    if rep == "interval":
+        return next_interval(due, every, now) if every else None
     n = advance(due, rep, tz, dom)
     for _ in range(4000):
         if n is None or n > now:
@@ -482,3 +498,236 @@ def first_weekday(due, tz=None):
     while d.weekday() >= 5:
         d += timedelta(days=1)
     return d.timestamp()
+
+
+# ───────── （11-27 promise-04）每隔多久 / 一共几次 / 到哪天为止 ─────────
+INTERVAL_DAY_MAX = 16  # 每件「每隔多久」的事每天最多发几次（再多就是刷屏）
+MIN_EVERY = 15  # 间隔最短几分钟（配置 tasks.min_interval_min 夹到不低于它）
+GROUP_MIN_EVERY = 60  # 群里记的一律至少 60 分钟（复核：别在群里每半小时 @ 一次）
+EVERY_MAX = 1440  # 超过一天的「每隔几十个小时」不算间隔（说不清就不记）
+_IV_UNIT = r"(?:分钟|分|小时|钟头|刻钟)"
+_IV_ONE = r"(?:\d+(?:\.\d+)?\s*个?\s*半?|半)\s*个?\s*" + _IV_UNIT
+# 认的时候先 norm（「两」→ 2）：每隔 30 分钟 / 每 2 小时 / 每 1 个半小时 / 每 2 小时 30 分；每个半小时 = 每半小时；每小时 / 每个小时
+INTERVAL = re.compile(
+    r"每\s*(?:隔\s*)?(?:(" + _IV_ONE + r"(?:\s*零?\s*" + _IV_ONE + r")*)|个\s*(半)\s*(?:个\s*)?(?:小时|钟头)|(?:个\s*)?(?:小时|钟头))"
+)
+# 说不清隔多久（在原话上认，换成数字之前）：「每隔两三个小时」（换成数字会变成 23 小时）「每隔十几分钟」「每隔几分钟」
+_IV_VAGUE = re.compile(
+    r"每\s*(?:隔\s*)?(?:[一二两三四五六七八九]{2,}|[\d一二两三四五六七八九十]*几)\s*个?\s*半?\s*个?\s*" + _IV_UNIT
+)
+_RN = r"[\d零〇一二两三四五六七八九十]"  # 原话里的数（还没换成阿拉伯数字）
+# 去掉「每隔多久」用（在原话上去，别先 norm：VAGUE 认的是汉字的「一会儿」「过两天」）
+_IV_RAW = re.compile(
+    r"每\s*(?:隔\s*)?(?:(?:" + _RN + r"+(?:\.\d+)?\s*个?\s*半?|半)\s*个?\s*" + _IV_UNIT
+    + r"(?:\s*零?\s*(?:" + _RN + r"+(?:\.\d+)?\s*个?\s*半?|半)\s*个?\s*" + _IV_UNIT + r")*"
+    r"|个\s*半\s*(?:个\s*)?(?:小时|钟头)|(?:个\s*)?(?:小时|钟头))"
+)
+# 一共几次 / 连续几天（norm 以后认：「一共」会变成「1共」）
+SPAN_COUNT = re.compile(r"连续\s*(\d+)\s*(?:个\s*)?(天|日|周|星期|礼拜|月)")
+SPAN_TIMES = re.compile(r"(?:1共|总共|共计|共|前后|连续)\s*(\d+)\s*(?:次|回|遍)")
+_SPAN_UNIT = {"天": "days", "日": "days", "周": "weeks", "星期": "weeks", "礼拜": "weeks", "月": "months"}
+_SPAN_MAX = {"days": 400, "weeks": 60, "months": 24, "times": 1000}
+_SPAN_RAW = re.compile(
+    r"连续\s*" + _RN + r"+\s*(?:个\s*)?(?:天|日|周|星期|礼拜|月|次|回|遍)"
+    r"|(?:一共|总共|共计|共|前后)\s*" + _RN + r"+\s*(?:次|回|遍)"
+)
+# 到哪天为止：「到 15 号为止」「到下周五结束」「到月底截止」（带「为止 / 结束 / 截止」）；「直到 15 号」「截止到下周五」（后面得是个日子）
+_DATE_RAW = (
+    r"(?:下下|下|这|本)?\s*个?\s*月\s*的?\s*" + _RN + r"{1,3}\s*[号日]"
+    r"|" + _RN + r"{1,2}\s*月\s*" + _RN + r"{1,3}\s*[号日]?"
+    r"|" + _RN + r"{1,3}\s*[号日]"
+    r"|(?:下下|下|这|本)?\s*个?\s*(?:周|星期|礼拜)\s*[1-7一二三四五六日天末]"
+    r"|(?:下下|下|这|本)?\s*个?\s*月\s*[底末]"
+    r"|大后天|后天|明天"
+)
+SPAN_UNTIL = re.compile(
+    r"(?:一直到|直到|截止到|到|至)\s*([^，,。；;!！?？\n到至]{1,12}?)\s*(?:为止|结束|截止)"
+    r"|(?:一直到|直到|截止到|截至)\s*(" + _DATE_RAW + r")"
+)
+
+
+def _iv_minutes(m):
+    if m.group(1):
+        return dur(m.group(1))
+    return 30.0 if m.group(2) else 60.0
+
+
+def intervals(text):
+    """原话里说的「每隔多久」→ [分钟数（int）, …]（按先后）。说不清的（两三个小时、十几分钟、几分钟）、超过一天的不算"""
+    s = norm(_IV_VAGUE.sub(" ", str(text or "").translate(_FW)))
+    out = []
+    for m in INTERVAL.finditer(s):
+        v = _iv_minutes(m)
+        if v and 0 < v <= EVERY_MAX:
+            out.append(int(round(v)))
+    return out
+
+
+def interval_of(text):
+    """「每隔 30 分钟」「每两小时」「每个半小时」「每小时」→ 分钟数（int）；没说 / 说不清 → None"""
+    xs = intervals(text)
+    return xs[0] if xs else None
+
+
+def strip_interval(text):
+    """时间说法里去掉「每隔多久」那几个字（剩下的才是「从几点开始」）"""
+    return _IV_RAW.sub(" ", str(text or "").translate(_FW))
+
+
+def strip_spans(text):
+    """时间说法里去掉「连续 7 天」「一共 3 次」「到 15 号为止」（不然「15 号」会被当成第一次是哪天）。
+    只给重复的用：一次性的「截止到明天晚上 8 点」里的「明天」就是那一次的日子，去掉就提前一两天（用 strip_counts）"""
+    s = SPAN_UNTIL.sub(" ", str(text or "").translate(_FW))
+    return _SPAN_RAW.sub(" ", s)
+
+
+def strip_counts(text):
+    """（11-27 复查）一次性的时间说法：只去掉「连续 7 天」「一共 3 次」这类次数说法，「截止到 / 直到 / 到…为止」那段留着 ——
+    「截止到明天晚上 8 点」的「明天」、「直到后天下午 3 点」的「后天」就是那一次的日子"""
+    return _SPAN_RAW.sub(" ", str(text or "").translate(_FW))
+
+
+def count_repeats(text):
+    """说了「连续 7 天 / 4 周 / 3 个月」（没说「每天」也算重复：validate 按它定重复的种类）→ True"""
+    return bool(SPAN_COUNT.search(norm(str(text or "").translate(_FW))))
+
+
+def day_start(ts, tz=None):
+    """那一天 0 点（按 tz）"""
+    return dt(ts, tz).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def next_day_start(ts, tz=None):
+    """第二天 0 点（按 tz）"""
+    return (dt(ts, tz).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp()
+
+
+def until_of(text, now=None, tz=None):
+    """「到 15 号为止」「直到下周五」「到月底结束」→ 截止的时刻（那一天过完 = 第二天 0 点；说了几点的「到 12 点结束」= 那个点）；
+    没说 / 算不出来 / 已经过了 → None。几号按「今天也算」认（15 号说「到 15 号为止」= 今天）"""
+    now = float(now if now is not None else time.time())
+    tz = tz or BEIJING
+    for m in SPAN_UNTIL.finditer(str(text or "").translate(_FW)):
+        x = (m.group(1) or m.group(2) or "").strip()
+        if not x:
+            continue
+        if _CLOCK.search(norm(x)):
+            ts = parse_when(x, None, now, tz)
+            if ts and ts > now:
+                return ts
+            continue
+        ts = parse_when(x, None, day_start(now, tz) + 5 * 3600, tz)  # 早上 5 点起算：今天也算、「明天」不会被当成凌晨说的今天
+        if ts:
+            u = next_day_start(ts, tz)
+            if u > now:
+                return u
+    return None
+
+
+def spans_of(text, now=None, tz=None):
+    """「连续 7 天」「连续 4 周」「连续 3 个月」「一共 3 次」「到 15 号为止」→ {"days": 7} / {"weeks": 4} / {"months": 3} /
+    {"times": 3} / {"until": 时刻}（说了几样给几样）；没说 → {}"""
+    s = norm(str(text or "").translate(_FW))
+    out = {}
+    m = SPAN_COUNT.search(s)
+    if m:
+        unit, n = _SPAN_UNIT[m.group(2)], int(m.group(1))
+        if 0 < n <= _SPAN_MAX[unit]:
+            out[unit] = n
+    m = SPAN_TIMES.search(s)
+    if m and 0 < int(m.group(1)) <= _SPAN_MAX["times"]:
+        out["times"] = int(m.group(1))
+    u = until_of(text, now, tz)
+    if u:
+        out["until"] = u
+    return out
+
+
+def next_interval(due, every_min, now):
+    """每隔多久的下一次：due + k × 间隔 里第一个晚于 now 的（关机好几天也是一步算出来，不一次一次地加）"""
+    step = max(60.0, float(every_min or 0) * 60)
+    due = float(due)
+    k = max(1, int((float(now) - due) // step) + 1)
+    return due + k * step
+
+
+def in_night(ts, tz, night_from, wake_hour):
+    """这个时刻是不是在夜里（night_from 点 ~ wake_hour 点，跟约束「夜里说要睡」同一个口径）"""
+    nf, wh = int(night_from) % 24, int(wake_hour) % 24
+    if nf == wh:
+        return False
+    h = dt(ts, tz).hour
+    return (h >= nf or h < wh) if nf > wh else (nf <= h < wh)
+
+
+def night_end(ts, tz, wake_hour):
+    """ts 所在的这段夜里到起床（wake_hour 点整）的那一刻"""
+    w = dt(ts, tz).replace(hour=int(wake_hour) % 24, minute=0, second=0, microsecond=0)
+    if w.timestamp() <= float(ts):
+        w += timedelta(days=1)
+    return w.timestamp()
+
+
+def every_text(minutes):
+    """间隔 → 「每 2 小时」「每 1.5 小时」「每 30 分钟」"""
+    try:
+        m = float(minutes)
+    except (TypeError, ValueError):
+        return ""
+    if m <= 0:
+        return ""
+    if m >= 60 and m % 30 == 0:
+        h = m / 60
+        return f"每 {int(h) if h == int(h) else h} 小时"
+    return f"每 {int(round(m))} 分钟"
+
+
+def repeat_text(t):
+    """重复的说法：每天 / 工作日 / 每周 / 每月 / 每年（REPEAT_TEXT 那张固定的表）、每隔多久的「每 2 小时」；不重复 → ''"""
+    t = t if isinstance(t, dict) else {}
+    rep = t.get("repeat") or ""
+    if rep == "interval":
+        return every_text(t.get("every"))
+    return REPEAT_TEXT.get(rep, "")
+
+
+def left_of(t):
+    """还剩几次（含排好的下一次）；没说一共几次 → None"""
+    try:
+        return int(t["left"]) if isinstance(t, dict) and t.get("left") is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def until_text(t, tz=None):
+    """到哪天为止：「到 11-15 为止」（截止存的是那天的第二天 0 点）/「到 11-27 12:00 为止」；没有 → ''"""
+    try:
+        u = float((t or {}).get("until") or 0)
+        if not u:
+            return ""
+        d = dt(u, tz)
+        return f"到 {dt(u - 1, tz).strftime('%m-%d')} 为止" if (d.hour, d.minute) == (0, 0) else f"到 {d.strftime('%m-%d %H:%M')} 为止"
+    except (TypeError, ValueError, OverflowError, OSError, AttributeError):
+        return ""
+
+
+def left_text(t, tz=None):
+    """还剩几次 / 到哪天为止：「还剩 3 次」「到 11-15 为止」「还剩 3 次，到 11-15 为止」；都没有 → ''"""
+    t = t if isinstance(t, dict) else {}
+    out = []
+    left = left_of(t)
+    if left is not None and left > 0:
+        out.append(f"还剩 {left} 次")
+    ut = until_text(t, tz)
+    if ut:
+        out.append(ut)
+    return "，".join(out)
+
+
+def repeat_full(t, tz=None):
+    """「每天，还剩 7 次」「每 2 小时，到 11-15 为止」；不重复 → ''（括号由调用方加）"""
+    rt = repeat_text(t)
+    if not rt:
+        return ""
+    lt = left_text(t, tz)
+    return f"{rt}，{lt}" if lt else rt

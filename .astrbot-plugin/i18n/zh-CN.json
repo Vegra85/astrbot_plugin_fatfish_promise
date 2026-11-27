@@ -1,0 +1,14 @@
+{
+  "views": {
+    "panel": {
+      "title": "说到做到面板",
+      "description": "体检、到点的事、约束、花费、哪里不对"
+    }
+  },
+  "pages": {
+    "panel": {
+      "title": "说到做到面板",
+      "description": "体检、到点的事、约束、花费、哪里不对"
+    }
+  }
+}
