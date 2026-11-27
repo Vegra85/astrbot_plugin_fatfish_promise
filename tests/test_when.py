@@ -369,6 +369,74 @@ case_tz(NM, "下个月5号", "2026-12-05 09:00", ny2, "纽约还在 11 月 → 1
 case_tz(NM, "三天后早上8点", "2026-12-04 08:00", BJ, "回退检查")
 case_tz(NM, "三天后早上8点", "2026-12-03 08:00", ny2, "回退检查")
 
+# ───────── 11-27 第 7 批（promise-04）：每隔多久 / 一共几次 / 到哪天为止 ─────────
+print("\n[19 每隔多久（interval_of）：只认分钟 / 小时 / 刻钟，说不清的不算]")
+for s_, want in (("每两小时提醒你喝水", 120), ("每隔2小时", 120), ("每隔两个小时提醒你喝水", 120), ("每隔30分钟", 30),
+                 ("每个半小时", 30), ("每半小时", 30), ("每半个小时", 30), ("每小时", 60), ("每个小时", 60), ("每隔一个半小时", 90),
+                 ("每2小时30分", 150), ("每隔一刻钟", 15), ("每90分钟", 90), ("每1.5小时", 90), ("每二十五分钟", 25), ("每两个半小时", 150)):
+    check(wh.interval_of(s_) == want, f"「{s_}」→ 每 {want} 分钟", wh.interval_of(s_))
+for s_ in ("每隔两三个小时", "每隔十几分钟", "每隔几分钟", "每天", "每两天", "每隔一周", "每分钟", "每周三", "明天早上8点", "两小时后", "",
+           "每隔25小时"):
+    check(wh.interval_of(s_) is None, f"「{s_}」不算间隔（说不清 / 不是分钟小时 / 超过一天）", wh.interval_of(s_))
+check(wh.parse_when("每两小时", None, N1, BJ) is None and wh.repeat_of("每两小时") is None,
+      "（老的照旧）parse_when / repeat_of 自己不认间隔：间隔另走 interval_of（复核实测的「记成时间没看懂」由 validate 接住）")
+check(wh.has_time("每小时提醒你喝水") and wh.has_time("每两小时提醒你喝水") and wh.has_time("每个半小时叫你一次"),
+      "回退检查：「每小时」没带数也算说清楚了时间（不然被当成没说时间的答应）")
+check(wh.intervals("每两小时提醒喝水，每隔30分钟看一眼") == [120, 30], "一句里有好几个：按先后都给（核对用）")
+check(wh.strip_interval("从下午3点开始每两个小时").strip() == "从下午3点开始" and wh.strip_interval("每隔三十分钟").strip() == "",
+      "去掉「每隔多久」：剩下的是「从几点开始」（在原话上去，不先换数字）", wh.strip_interval("从下午3点开始每两个小时"))
+
+print("\n[20 一共几次 / 连续几天 / 到哪天为止（spans_of，现在 11-08 周日 21:30）]")
+
+
+def spans(s_, now=N2):
+    return {k: (show(v) if k == "until" else v) for k, v in wh.spans_of(s_, now, BJ).items()}
+
+
+check(spans("连续7天每天晚上9点") == {"days": 7} and wh.repeat_of("连续7天每天晚上9点") == "daily",
+      "回退检查：「连续 7 天每天晚上 9 点」→ 每天 + 连续 7 天（复核实测：以前只认出「每天」、永远不停）")
+check(spans("每天早上8点提醒你吃药，连续七天") == {"days": 7}, "「连续七天」放在后面、写汉字也认")
+for s_, want in (("一共3次", {"times": 3}), ("共3次", {"times": 3}), ("总共五次", {"times": 5}), ("连续3次", {"times": 3}),
+                 ("连续4周", {"weeks": 4}), ("连续3个月", {"months": 3}), ("每天晚上9点", {}), ("到点提醒你", {}), ("", {})):
+    check(spans(s_) == want, f"「{s_}」→ {want}", spans(s_))
+check(spans("到15号为止") == {"until": "2026-11-16 00:00"}, "「到 15 号为止」→ 15 号过完（存的是 16 号 0 点）", spans("到15号为止"))
+check(spans("直到下周五") == {"until": "2026-11-14 00:00"} and spans("到月底结束") == {"until": "2026-12-01 00:00"}
+      and spans("截止到11月20号") == {"until": "2026-11-21 00:00"} and spans("直到十五号") == {"until": "2026-11-16 00:00"},
+      "直到下周五 / 到月底结束 / 截止到 11 月 20 号 / 直到十五号", [spans(x) for x in ("直到下周五", "到月底结束", "截止到11月20号", "直到十五号")])
+check(spans("到15号为止", at(2026, 11, 15, 10, 0)) == {"until": "2026-11-16 00:00"}, "15 号上午说「到 15 号为止」= 今天（不是下个月 15 号）")
+check(spans("到12点结束") == {"until": "2026-11-09 00:00"} and show(wh.until_of("到晚上10点结束", N2, BJ)) == "2026-11-08 22:00",
+      "说了几点的「到 12 点结束」「到晚上 10 点结束」= 那个点（不是那天过完）")
+check(wh.until_of("到时候提醒你", N2, BJ) is None and wh.until_of("一直到他回来", N2, BJ) is None, "「到时候」「一直到他回来」不是截止")
+w9 = "每天晚上9点，到15号为止"
+check(show(wh.parse_when(wh.strip_spans(w9), None, N1, BJ)) == "2026-11-08 21:00" and show(wh.parse_when(w9, None, N1, BJ)) == "2026-11-15 21:00",
+      "回退检查：先去掉「到 15 号为止」再算第一次 → 今晚 9 点（不去掉的话「15 号」被当成第一次的日子）", show(wh.parse_when(w9, None, N1, BJ)))
+check(wh.strip_spans("连续7天每天晚上9点").strip() == "每天晚上9点" and wh.strip_spans("每两小时，一共三次").strip(" ，") == "每两小时",
+      "去掉「连续 7 天」「一共三次」")
+
+print("\n[21 每隔多久的下一次、夜里、说法]")
+d10 = at(2026, 11, 9, 10, 0)
+check(show(wh.next_interval(d10, 120, d10 + 5)) == "2026-11-09 12:00" and show(wh.next_interval(d10, 120, d10 + 3 * 3600)) == "2026-11-09 14:00"
+      and show(wh.next_interval(d10, 120, d10 + 2 * 3600)) == "2026-11-09 14:00", "下一次 = 上一次 + k × 间隔，晚于现在（正好在点上也往后一格）")
+far = wh.next_interval(d10, 15, d10 + 60 * 86400 + 7)
+check(far > d10 + 60 * 86400 and (far - d10) % 900 == 0 and far - (d10 + 60 * 86400) <= 900, "关机两个月：一步算出来（不一圈一圈地加，也不会算到过去）")
+check(show(wh.next_after(d10, "interval", d10 + 5, BJ, every=30)) == "2026-11-09 10:30" and wh.next_after(d10, "interval", d10, BJ) is None
+      and wh.advance(d10, "interval", BJ, every=45) == d10 + 2700, "next_after / advance 也认 interval（没给间隔 → None）")
+check(wh.in_night(at(2026, 11, 8, 23, 30), BJ, 23, 8) and wh.in_night(at(2026, 11, 9, 3, 0), BJ, 23, 8)
+      and not wh.in_night(at(2026, 11, 8, 22, 59), BJ, 23, 8) and not wh.in_night(at(2026, 11, 9, 8, 0), BJ, 23, 8)
+      and not wh.in_night(at(2026, 11, 9, 3, 0), BJ, 8, 8) and wh.in_night(at(2026, 11, 9, 2, 0), BJ, 1, 6), "夜里：23 点 ~ 8 点（跟约束一个口径）；两个点一样 = 没有夜里")
+check(show(wh.night_end(at(2026, 11, 8, 23, 30), BJ, 8)) == "2026-11-09 08:00" and show(wh.night_end(at(2026, 11, 9, 3, 0), BJ, 8)) == "2026-11-09 08:00",
+      "夜里那次顺延到起床（wake_hour 点整）")
+check([wh.every_text(x) for x in (120, 90, 30, 60, 45, 150)] == ["每 2 小时", "每 1.5 小时", "每 30 分钟", "每 1 小时", "每 45 分钟", "每 2.5 小时"],
+      "间隔的说法", [wh.every_text(x) for x in (120, 90, 30, 60, 45, 150)])
+U15 = at(2026, 11, 16, 0, 0)
+check(wh.repeat_text({"repeat": "interval", "every": 120}) == "每 2 小时" and wh.repeat_text({"repeat": "daily"}) == "每天"
+      and wh.repeat_text({}) == "" and "interval" not in wh.REPEAT_TEXT, "repeat_text：间隔另写（REPEAT_TEXT 那张表不变）")
+check(wh.repeat_full({"repeat": "daily", "left": 7}, BJ) == "每天，还剩 7 次"
+      and wh.repeat_full({"repeat": "interval", "every": 120, "until": U15}, BJ) == "每 2 小时，到 11-15 为止"
+      and wh.repeat_full({"repeat": "daily", "left": 3, "until": U15}, BJ) == "每天，还剩 3 次，到 11-15 为止"
+      and wh.repeat_full({"left": 3}, BJ) == "" and wh.left_text({"until": at(2026, 11, 9, 0, 0) + 12 * 3600}, BJ) == "到 11-09 12:00 为止",
+      "「每天，还剩 7 次」「每 2 小时，到 11-15 为止」；截止在几点上的写几点")
+
 ok = sum(1 for c_, _ in RES if c_)
 bad = [m for c_, m in RES if not c_]
 print("\n" + "=" * 50 + f"\n  结果：{ok} 项过了" + (f"，{len(bad)} 项没过" if bad else "，全过"))

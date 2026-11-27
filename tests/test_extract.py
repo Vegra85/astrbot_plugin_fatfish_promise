@@ -238,6 +238,215 @@ a, r = v([{"type": "edit", "id": 3, "when": "下个月5号", "shift_min": 0, "wh
          "好 改到下个月5号", "改到下个月5号吧", mine=[3])
 check(a and show(a[0]["due"]) == "2026-12-05 09:00", "改到「下个月 5 号」→ 12-05", (a, r))
 
+# ───────── promise-06（11-27）：没说时间的答应，它当场说「查到了」就结案 ─────────
+print("\n[10 兑现了：先筛（只在他挂着没说时间的答应时才看「查到了 / 结果是」）]")
+DONE_LINES = ("查到了，明天是晴天", "找到了 就是这首", "弄好了，发你了", "搞定了", "结果是 3 比 1", "答案是 42")
+for b in DONE_LINES:
+    hit, why = ex.prefilter(b, "", has_prom=True)
+    check(hit and "做完了" in why, f"他挂着没说时间的答应、它说「{b}」→ 筛中（{why}）")
+for b in DONE_LINES:
+    check(not ex.prefilter(b, "")[0], f"回退检查：他没挂着（老调用不给 has_prom）：「{b}」照旧不筛（平时说「找到了」不花钱）")
+check(not ex.prefilter("今天天气不错", "", has_prom=True)[0] and not ex.prefilter("我去帮你看看", "", has_prom=True)[0],
+      "挂着也没用：它没说做完了（没有兑现词）→ 不筛")
+check(not ex.prefilter("查到了", "", has_prom=True, tasks=False)[0], "到点的事这块关着：不筛")
+check("6. " in ex.SYSTEM and '"type": "done"' in ex.SYSTEM and "没说时间" in ex.SYSTEM.split("6. ", 1)[1] and "六种" in ex.SYSTEM,
+      "抽取的系统提示多了第 6 种 done（只写定义：编号 + 照抄的原话）", ex.SYSTEM[-400:])
+json.dumps(ex.SYSTEM)
+
+print("\n[11 兑现了：核对（编号得是他挂着的没说时间的那件、抄的话得真在机器人那句里）]")
+DONE_BOT = "查到了，明天是晴天，最高 15 度"
+dn = {"type": "done", "id": 3, "quote": "查到了，明天是晴天"}
+a, r = ex.validate([dn], DONE_BOT, "", NOW, BJ, mine=[3, 5], proms=[3])
+check(a == [{"op": "done", "n": 3, "quote": "查到了，明天是晴天"}] and not r, "对的：#3 是他挂着的没说时间的答应、原话对得上 → 结案", (a, r))
+a, r = ex.validate([dict(dn, id="#3", type="完成")], DONE_BOT, "", NOW, BJ, mine=[3], proms=[3])
+check(a and a[0]["op"] == "done" and a[0]["n"] == 3, "编号写成「#3」、type 写成中文「完成」也认", a)
+a, r = ex.validate([dict(dn, id=9)], DONE_BOT, "", NOW, BJ, mine=[3, 9], proms=[3])
+check(not a and r and "不是他挂着的没说时间的答应" in r[0][1] and r[0][2] is False, "回退检查：#9 不是他挂着的没说时间的那件（是到点的事 / 别人的）→ 不结案", r)
+a, r = ex.validate([dict(dn, quote="我已经帮你订好票了")], DONE_BOT, "", NOW, BJ, mine=[3], proms=[3])
+check(not a and r and "找不到" in r[0][1], "回退检查：抄的那句机器人没说过 → 不结案", r)
+a, r = ex.validate([dn], DONE_BOT, "", NOW, BJ, mine=[3])
+check(not a and r, "老调用方（不给 proms）：done 一律不认", r)
+a, r = ex.validate([dict(dn, quote="明天是晴天")], "我帮你看了下 明天是晴天", "", NOW, BJ, mine=[3], proms=[3])
+check(not a and r and "没说做完了" in r[0][1], "机器人那句里根本没有「查到了 / 结果是」这类话 → 不结案（模型说了不算）", r)
+a, r = ex.validate([dict(dn, quote="还没查到")], "还没查到，等我找到了告诉你", "", NOW, BJ, mine=[3], proms=[3])
+check(not a and r, "抄的是「还没查到」→ 不结案", r)
+a, r = ex.validate([{"type": "done", "quote": "查到了"}], DONE_BOT, "", NOW, BJ, mine=[3], proms=[3])
+check(not a and r, "没写编号 → 不结案", r)
+
+print("\n[12 没记上的原因归类（「最近发生的」里的 cat，面板 / 体检按它分类）]")
+CATS = [("时间没看懂（下下个月某天）", "when"), ("新的时间没看懂（九点半）", "when"), ("那个时间已经过了", "past"),
+        ("新的时间已经过了", "past"), ("时间太远了", "far"), ("它抄的那句在机器人的话里找不到", "quote"),
+        ("编号 9 不是他挂着的", "id"), ("编号 9 不是他挂着的没说时间的答应", "id"),
+        ("他已经挂着 5 件到点的事（每人最多 5 件）", "full"), ("今天已经答应他 10 件了（每人每天最多 10 件）", "daily"),
+        ("不知道是给谁的", "who"), ("格式不对", "check"), ("说的是不走 / 不睡", "check"), ("", "check")]
+got = [(w, ex.reject_cat(w)) for w, _ in CATS]
+check(got == CATS, "核对没通过 / 表里记不上的每种原因都归到对的类（「不是他挂着的」不会被当成「挂满了」）", [g for g, c in zip(got, CATS) if g != c])
+_, rj = v([dict(ok_item, when="下下下个月某天", quote="几分钟后提醒你")], "好 几分钟后提醒你交作业", "过会儿提醒我")
+check(rj and ex.reject_cat(rj[0][1]) == "when", "validate 给的原因原样归得了类（时间没看懂 → when）", rj)
+
+print("\n[13 （promise-05）句尾的「我去睡了」：不等抽取马上就算（strong_leave，只认它自己说的、最后一句、很窄的一小类）]")
+STRONG_HITS = [
+    ("我去睡了 晚安", ("sleep", None)),
+    ("先潜了", ("lurk", None)),
+    ("下线了", ("away", None)),
+    ("我先去吃饭了", ("away", None)),
+    ("好 明早8点叫你起床 我先去睡了", ("sleep", None)),
+    ("困了我去睡了", ("sleep", None)),
+    ("我去睡啦~ 大家晚安", ("sleep", None)),
+    ("我去睡了哦，你也早点休息哦", ("sleep", None)),
+    ("那我先去吃饭啦 一会儿见", ("away", None)),
+    ("溜了溜了", ("away", None)),
+    ("我先睡半小时", ("sleep", 30.0)),
+    ("我先潜水二十分钟", ("lurk", 20.0)),
+    ("我先去吃饭了 半小时后回来", ("away", 30.0)),
+    ("我去睡了 🌙", ("sleep", None)),
+]
+for bot, want in STRONG_HITS:
+    got = ex.strong_leave(bot)
+    check(got == want, f"算：「{bot}」→ {want}", got)
+check(all(ex.prefilter(b)[0] for b, _ in STRONG_HITS), "这些都在规则先筛的词里（后台照样会去抽、抽回来再纠正）",
+      [b for b, _ in STRONG_HITS if not ex.prefilter(b)[0]])
+STRONG_MISSES = [
+    ("你快去睡吧", "说的是对方"),
+    ("我才不睡", "说的是不睡"),
+    ("他说「我睡了」", "引号里的（转述）"),
+    ("要不要我先睡了？", "问句"),
+    ("我睡了吗", "问句"),
+    ("我还不睡", "说的是不睡"),
+    ("他说：「好的，我先睡了」", "引号里的（引号跨了逗号）"),
+    ("我去睡了，明天再聊这个话题", "最后一句不是要走（交给抽取）"),
+    ("我去睡了，你呢？", "最后一句是在问他"),
+    ("要是困了我就先睡了", "假设"),
+    ("我刚睡了半小时", "过去的事"),
+    ("这个群都睡了", "说的是别人"),
+    ("大家都睡了", "说的是别人"),
+    ("我不想睡了", "不想睡"),
+    ("刚才睡不着 现在先睡了", "整段里有「睡不着」：拿不准，交给抽取"),
+    ("我把消息撤了", "撤回消息不是走开"),
+    ("哼 不理你了", "不理某人不在这一小类（交给抽取）"),
+    ("不说了不说了", "不说了不在这一小类（交给抽取）"),
+    ("我先睡了吧", "「吧」：拿不准"),
+    ("晚安", "只是道晚安"),
+    ("", "空的"),
+]
+for bot, why in STRONG_MISSES:
+    check(ex.strong_leave(bot) is None, f"不算：「{bot}」（{why}）", ex.strong_leave(bot))
+check(ex.strong_leave_say("我去睡了 晚安") == ("sleep", None, "我去睡了") and ex.strong_leave_say("好 明早8点叫你起床 我先去睡了")[2] == "我先去睡了",
+      "认出来的那一句（记进约束的「它说的」）：只要要走的那一句，不带后面的晚安、前面答应的事", ex.strong_leave_say("我去睡了 晚安"))
+check(ex.strong_leave("<think>我可以说我先去睡了</think>还好，不困") is None, "思考里的不算")
+_, rj = v([{"type": "hold", "kind": "sleep", "minutes": None, "quote": "我还不睡"}], "我还不睡")
+check(rj and rj[0][1] == ex.NOT_LEAVING_WHY, "「说的是不走 / 不睡」的原因是个常量（后台据此撤掉规则先记上的那条）", rj)
+
+# ───────── 11-27 第 7 批（promise-04）：每隔多久 / 一共几次 / 到哪天为止 ─────────
+print("\n[14 每隔多久（repeat = interval）：得是原话里说过的；间隔太短的不记、告诉模型]")
+
+
+def tk(when, quote, repeat="", what="提醒他喝水"):
+    return {"type": "task", "what": what, "when": when, "repeat": repeat, "via": "", "quote": quote}
+
+
+def vs(items, bot, user="", scene=None, min_every=None):
+    return ex.validate(items, bot, user, NOW, BJ, scene=scene, min_every=min_every)
+
+
+a, r = vs([tk("每两小时", "每两小时提醒你喝水")], "好 每两小时提醒你喝水", "每两小时提醒我喝水", scene="private")
+check(a and a[0]["repeat"] == "interval" and a[0]["every"] == 120 and show(a[0]["due"]) == "2026-11-08 23:30" and not r,
+      "回退检查：「每两小时提醒你喝水」→ 每 2 小时（第一次从现在起两小时后）（复核实测：以前记成「时间没看懂」）", (a, r))
+a, r = vs([tk("每两小时", "每两小时提醒你喝水")], "好 每两小时提醒你喝水", "", scene="group")
+check(a and a[0]["every"] == 120, "群里每 2 小时：够 60 分钟，照记", (a, r))
+a, r = vs([tk("从明天早上9点开始每隔一个半小时", "从明天早上9点开始每隔一个半小时提醒你")], "好 从明天早上9点开始每隔一个半小时提醒你", "")
+check(a and a[0]["every"] == 90 and show(a[0]["due"]) == "2026-11-09 09:00", "说了从几点开始：第一次就是那个点", a)
+a, r = vs([tk("每两小时", "两小时后提醒你喝水", repeat="每2小时")], "好 两小时后提醒你喝水", "两小时后提醒我喝水")
+check(a and a[0]["repeat"] is None and "every" not in a[0] and show(a[0]["due"]) == "2026-11-08 23:30",
+      "回退检查：原话只说了「两小时后」、模型写成每两小时 → 只做一次（原话没说「每…」不记成间隔）", a)
+a2, r2 = vs([tk("每两小时", "每两小时叫你起来活动")], "好 每两小时提醒你喝水", "", scene="private")
+check(not a2 and r2 and "找不到" in r2[0][1], "抄的话对不上照旧不记（间隔也一样先核对抄的那句）", r2)
+a, r = vs([tk("每半小时", "每半小时提醒你喝水")], "好 每半小时提醒你喝水", "", scene="group")
+check(not a and r and r[0][2] is True and "间隔太短" in r[0][1] and "群里最少每 60 分钟" in r[0][1] and ex.reject_cat(r[0][1]) == "every",
+      "群里不到 60 分钟的不记、下一轮告诉模型（tell=True，原因写着群里最少 60 分钟；没记上的种类 every）", r)
+a, r = vs([tk("每半小时", "每半小时提醒你喝水")], "好 每半小时提醒你喝水", "", scene="private")
+check(a and a[0]["every"] == 30, "私聊里每 30 分钟：够最短间隔（默认 30），照记", (a, r))
+a, r = vs([tk("每隔20分钟", "每隔20分钟提醒你喝水")], "好 每隔20分钟提醒你喝水", "", scene="private")
+check(not a and r and r[0][2] is True and "最少每 30 分钟" in r[0][1], "私聊里每 20 分钟：比配置的最短间隔（30）短 → 不记、告诉模型", r)
+a, r = vs([tk("每隔20分钟", "每隔20分钟提醒你喝水")], "好 每隔20分钟提醒你喝水", "", scene="private", min_every=15)
+check(a and a[0]["every"] == 20, "最短间隔配成 15：私聊每 20 分钟照记", (a, r))
+a, r = vs([tk("每隔10分钟", "每隔10分钟提醒你喝水")], "好 每隔10分钟提醒你喝水", "", scene="private", min_every=5)
+check(not a and r and "最少每 15 分钟" in r[0][1], "配成 5 也夹到 15（再短就是刷屏）", r)
+a, r = vs([tk("每隔45分钟", "每隔45分钟提醒你喝水")], "好 每隔45分钟提醒你喝水", "", scene="group", min_every=15)
+check(not a and r and "群里最少每 60 分钟" in r[0][1], "配成 15 也不改群里的 60 分钟", r)
+a, r = vs([tk("每隔两三个小时", "每隔两三个小时提醒你")], "好 每隔两三个小时提醒你", "")
+check(not a and r and r[0][2] is True and "时间没看懂" in r[0][1], "「每隔两三个小时」说不清 → 不记、告诉模型", r)
+a, r = vs([tk("每小时", "每小时提醒你喝水")], "好 每小时提醒你喝水", "", scene="group")
+check(a and a[0]["every"] == 60 and a[0]["op"] == "task", "「每小时」（没带数）：照记成每 60 分钟（不当成没说时间的答应）", a)
+
+print("\n[15 一共几次 / 连续几天 / 到哪天为止（left / until）：从模型抄的 when / quote 里认、原话里也得有]")
+DRUG = "提醒他吃药"
+a, r = vs([tk("每天晚上9点，连续7天", "每天晚上9点提醒你吃药，连续7天", "每天", DRUG)], "好的，每天晚上9点提醒你吃药，连续7天", "")
+check(a and a[0]["repeat"] == "daily" and a[0]["left"] == 7 and show(a[0]["due"]) == "2026-11-09 21:00" and not r,
+      "回退检查：「每天晚上 9 点提醒你吃药，连续 7 天」→ 每天 + 一共 7 次（复核实测：以前记成永远每天）", (a, r))
+a, r = vs([tk("连续7天每天晚上9点", "提醒你吃药", "每天", DRUG)], "好的 提醒你吃药", "连续7天每天晚上9点提醒我吃药")
+check(a and a[0]["repeat"] == "daily" and a[0]["left"] == 7, "「连续 7 天」在他的话里、模型抄进了 when：照认", a)
+a, r = vs([tk("连续7天晚上9点", "提醒你吃药", "", DRUG)], "好的 提醒你吃药", "连续7天晚上9点提醒我吃药")
+check(a and a[0]["repeat"] == "daily" and a[0]["left"] == 7, "没说「每天」只说「连续 7 天晚上 9 点」= 每天、7 次", a)
+a, r = vs([tk("每天晚上11点", "每天晚上11点叫你睡觉", "每天", "叫他睡觉")], "辛苦了 每天晚上11点叫你睡觉", "我连续7天加班了，每天晚上11点叫我睡觉")
+check(a and a[0]["repeat"] == "daily" and "left" not in a[0] and "until" not in a[0],
+      "回退检查：他随口说的「我连续 7 天加班了」不是这件的次数（模型没抄进 when / quote）→ 照旧每天", a)
+a, r = vs([tk("每天晚上9点，连续7天", "每天晚上9点提醒你吃药", "每天", DRUG)], "好的，每天晚上9点提醒你吃药", "每天晚上9点提醒我吃药")
+check(a and a[0]["repeat"] == "daily" and "left" not in a[0], "模型自己编了「连续 7 天」、原话里没有 → 不认（只做每天）", a)
+a, r = vs([tk("每两小时，一共3次", "每两小时提醒你喝水")], "好 每两小时提醒你喝水，一共3次", "", scene="private")
+check(a and a[0]["repeat"] == "interval" and a[0]["left"] == 3, "每两小时、一共 3 次 → interval + 3 次", a)
+a, r = vs([tk("每天早上8点，到15号为止", "每天早上8点提醒你", "每天")], "好 每天早上8点提醒你，到15号为止", "")
+check(a and a[0]["repeat"] == "daily" and show(a[0]["due"]) == "2026-11-09 08:00" and show(a[0]["until"]) == "2026-11-16 00:00",
+      "回退检查：「每天早上 8 点，到 15 号为止」→ 第一次明早 8 点（不是 15 号）、到 15 号过完为止", a)
+a, r = vs([tk("每两小时，连续3天", "每两小时提醒你喝水")], "好 每两小时提醒你喝水，连续3天", "", scene="private")
+check(a and a[0]["repeat"] == "interval" and show(a[0]["until"]) == "2026-11-11 00:00" and "left" not in a[0],
+      "每两小时、连续 3 天 → 从第一次那天算起 3 天（11-08、09、10）", a)
+a, r = vs([tk("每周三晚上8点，连续4周", "每周三晚上8点提醒你", "每周")], "好 每周三晚上8点提醒你，连续4周", "")
+check(a and a[0]["repeat"] == "weekly" and a[0]["left"] == 4, "每周三、连续 4 周 → 4 次", a)
+a, r = vs([tk("从后天早上8点开始每天，到明天为止", "每天提醒你", "每天")], "好 从后天早上8点开始每天提醒你，到明天为止", "")
+check(not a and r and r[0][2] is True and "截止的那天已经过了" in r[0][1] and ex.reject_cat(r[0][1]) == "past",
+      "截止比第一次还早 → 不记、告诉模型", r)
+a, r = vs([tk("明天早上8点，一共3次", "明天早上8点提醒你")], "好 明天早上8点提醒你，一共3次", "")
+check(a and a[0]["repeat"] is None and "left" not in a[0], "一次性的说了「一共 3 次」（说不清每隔多久）→ 照旧只做一次", a)
+a, r = vs([tk("截止到15号", "截止到15号那天提醒你交作业", what="提醒他交作业")], "好 截止到15号那天提醒你交作业", "作业截止到15号")
+check(a and a[0]["repeat"] is None and show(a[0]["due"]) == "2026-11-15 09:00" and "until" not in a[0],
+      "回退检查：一次性的「截止到 15 号」照老样子按 15 号那天算（只给重复的去掉截止那几个字）", (a, r))
+a, r = v([ok_item], "好 明天早上 8 点提醒你交作业", "明天早上8点提醒我交作业")
+check(a and set(a[0]) == {"op", "what", "due", "repeat", "via", "quote", "when", "dom"}, "老的到点的事：动作里还是那几个字段（没有 every / left / until）",
+      (a, r))
+check("每隔多久" in ex.SYSTEM and "连续几天 / 一共几次 / 到几号为止" in ex.SYSTEM, "抽取的系统提示：repeat 可以写每隔多久、when 连同次数 / 截止一起抄（只写格式）")
+
+# ───────── 11-27 复查：一次性的「截止到明天晚上 8 点」—— 截止那段就是那一次的日子，不去掉（以前提前一两天）─────────
+print("\n[16 一次性的「截止到 / 直到 + 哪天 + 几点」：日子留着（复查 1）]")
+REPORT = "提醒他交报告"
+ONE_SHOT = [
+    ("截止到明天晚上8点", "截止到明天晚上8点提醒你交报告", "2026-11-09 20:00"),
+    ("直到后天下午3点", "直到后天下午3点提醒你交报告", "2026-11-10 15:00"),
+    ("截止到15号晚上8点提醒你", "截止到15号晚上8点提醒你交报告", "2026-11-15 20:00"),
+    ("截至后天中午12点前提醒你", "截至后天中午12点前提醒你交报告", "2026-11-10 12:00"),
+]
+for when_, bot_, want in ONE_SHOT:
+    a, r = vs([tk(when_, bot_, what=REPORT)], "好 " + bot_, "")
+    check(a and a[0]["repeat"] is None and show(a[0]["due"]) == want and "until" not in a[0],
+          f"回退检查：一次性的「{when_}」→ {want}（复查实测：以前日子被去掉、记成今天那个钟点）", (a, r))
+a, r = vs([tk("连续7天晚上9点，到15号为止", "连续7天晚上9点提醒你吃药，到15号为止", what=DRUG)], "好 连续7天晚上9点提醒你吃药，到15号为止", "")
+check(a and a[0]["repeat"] == "daily" and a[0]["left"] == 7 and show(a[0]["due"]) == "2026-11-09 21:00",
+      "没说每天的「连续 7 天晚上 9 点，到 15 号为止」照旧当重复的：第一次是明晚 9 点（不是 15 号）", (a, r))
+check(ex._first_due("截止到明天晚上8点", "", "", NOW, BJ, True) == ex._first_due("晚上8点", "", "", NOW, BJ, True),
+      "重复的照旧去掉截止那段再算第一次（截止只当到哪天为止）")
+
+print("\n[17 带将来时间的「明天我要出门了」不是现在就走：交给抽取（复查 4）]")
+LATER_MISSES = [
+    ("明天我要出门了", "明天的事"), ("下周我就要出门了", "下周的事"), ("十二点我准时下线了", "说了几点才走"),
+    ("待会儿就去睡了", "待会"), ("我晚点再睡了", "晚点"), ("还没呢，等会儿再去睡了", "等会"), ("一会儿我也要睡了", "一会儿"),
+    ("23:00下线了", "说了几点"), ("周五我就出门了", "周五"), ("我妈去吃饭了", "说的是别人"), ("我室友先睡了", "说的是别人"),
+]
+for bot, why in LATER_MISSES:
+    check(ex.strong_leave(bot) is None, f"不算：「{bot}」（{why}，交给抽取）", ex.strong_leave_say(bot))
+check(ex.strong_leave("我先睡半小时") == ("sleep", 30.0) and ex.strong_leave("我去眯一会儿") == ("sleep", None)
+      and ex.strong_leave("那我先下线了，明天见") == ("away", None),
+      "时长（先睡半小时 / 眯一会儿）和收尾的「明天见」照算：只看要走的那几个字前面", (ex.strong_leave("我去眯一会儿"), ex.strong_leave("那我先下线了，明天见")))
+
 ok = sum(1 for c_, _ in RES if c_)
 bad = [m for c_, m in RES if not c_]
 print("\n" + "=" * 50 + f"\n  结果：{ok} 项过了" + (f"，{len(bad)} 项没过" if bad else "，全过"))

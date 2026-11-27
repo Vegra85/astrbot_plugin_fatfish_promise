@@ -11,6 +11,8 @@
     这一轮的状态里写着「你刚回来…谁叫醒的」；醒了以后没 @ 的又照常接
     （E、F 这两节 11-10 跟着 v0.1.1 的新默认改过，已在真 AstrBot 4.29.4 上跑过；硬睡档和它的系统提示在 tests/test_hold.py、test_hooks.py 里测）
   F 跟认 AI 插件一起装：标成 AI 的号约的事不进表（也不花钱去抽）；睡着时 AI @ 叫不醒，真人一 @ 就醒
+    （11-27 e2e 第 2 轮）--alone / 旁边没有真的认 AI：装一个测试用的假认 AI（只有说到做到要用的公开方法 is_bot / is_human，
+    外加跟真的同样写法的「/认ai 标记」），F 照跑 —— 以前 --alone 时整节跳过，CI 的 e2e 任务从来没测到这一路
   G 面板接口：读状态、取消、结束约束；没登录读不到；面板页认得出来
   I 私聊里答应的：群里只说「别处还有 1 件」（内容不进群）；到点私聊发给他、不 @
   J 没说时间的答应（「等会帮你查一下」）：记下但不会到点去做；刚答应完接着聊不提，过了半小时他再来时状态里写着还欠着
@@ -20,9 +22,13 @@
   I 里另外查：管理员在群里发 /说到做到 全部 只列本群的（别人私聊里的不贴进群），私聊里发才看得到全部
   H 重启：表还在；开机时过点很久的（晚了快 2 小时）直接记成没做成，他再来时状态里写着欠一个道歉；
     晚了 20 分钟的（宽限内）补上，状态里写着晚了多久
+  （11-27）面板 state 默认打码：这里取状态一律带 full=1（按原号找人）；群里 / 私聊的指令回复按打码的写法认；
+    最后两条固定（统一做法五.2）：日志里没有本插件的 Traceback；隐私守护 —— 不带 full 的 state / doctor / spend 返回、
+    本插件的日志行里搜不到测试用的号码和名字。等回复按假 QQ 收到的第几条认（不靠钟：WSL 的钟会往回跳）
 用法：python tests/e2e_astrbot.py [插件目录 默认上一层] [--keep] [--alone]
-  需要装了 astrbot（测过 4.29.4）的 Python；astrbot 命令在 PATH 里或者跟这个 python 在同一个目录；另外要 aiohttp、pyjwt、websockets
-  旁边有认 AI 插件（../astrbot_plugin_fatfish_aiguard 或 /home/claude/dev 下）就一起装（--alone 不装，F 跳过）
+  需要装了 astrbot（测过 4.29.4、4.30.0b2）的 Python；astrbot 命令先找跟这个 python 在同一个目录的，没有再找 PATH；另外要 aiohttp、pyjwt、websockets
+  旁边有认 AI 插件（../astrbot_plugin_fatfish_aiguard 或 /home/claude/dev 下）就装真的（CI 的 family 任务）；
+  --alone 或旁边没有：装测试用的假认 AI（同名、只有公开方法 is_bot / is_human 和「/认ai 标记」），F 照跑
   只在临时文件夹里跑：模型是假的、QQ 端是假的，不连外网；端口用空闲的，几个测试同时跑互不打架
 """
 
@@ -52,11 +58,24 @@ AIGUARD_SRC = next(
     None,
 )
 AIGUARD_SRC = None if ALONE else AIGUARD_SRC
-ASTRBOT = shutil.which("astrbot") or str(Path(sys.executable).parent / "astrbot")
+_NEXT_TO_PY = Path(sys.executable).parent / "astrbot"  # 统一做法五.2：先找跟这个 python 在同一个目录的（venv 里的那个）
+ASTRBOT = str(_NEXT_TO_PY) if _NEXT_TO_PY.exists() else (shutil.which("astrbot") or str(_NEXT_TO_PY))
 SELF, ADMIN, AMU, XC, LW, AZ, BOTX = 99999, 10001, 20002, 30003, 40004, 50005, 60006  # 号都是编的
 G1, G2, G3, G4, G5 = 7001, 7002, 7003, 7004, 7005
 RES = []
 SECRET = "e2e-secret-0123456789abcdef0123456789"
+try:  # 统一做法五.2：机器忙（好几个 e2e 一起跑）时等回复、等超时都乘它（CI 设 2）
+    SLOW = max(1.0, float(os.environ.get("E2E_SLOW") or 1))
+except ValueError:
+    SLOW = 1.0
+RAW_IDS = (SELF, ADMIN, AMU, XC, LW, AZ, BOTX, G1, G2, G3, G4, G5)  # 隐私守护要搜的测试号码
+RAW_NAMES = ("阿木", "小橙", "老王", "阿珍", "隔壁的机器人")  # 隐私守护要搜的测试名字（「管理员」「大肥鱼」是普通的字 / 机器人自己，不搜）
+
+
+def leaks(text):
+    """文本里还剩哪些测试用的号码（整个数）和名字"""
+    s = str(text)
+    return [str(x) for x in RAW_IDS if re.search(rf"(?<!\d){x}(?!\d)", s)] + [n for n in RAW_NAMES if n in s]
 
 
 def check(cond, msg, why=""):
@@ -289,28 +308,79 @@ class FakeQQ:
         }
         await self.ws.send(json.dumps(ev, ensure_ascii=False))
 
+    def mark(self):
+        """现在收到了几条（等回复按「这以后收到的」认，不靠钟：WSL 的钟会往回跳，按 time.time() 比会漏掉刚收到的那条）"""
+        return len(self.sent)
+
     async def ask_private(self, uid, text, timeout=8.0):
-        t0 = time.time()
+        t0 = self.mark()
         await self.say_private(uid, text)
         return await self.wait(lambda s: s["gid"] == 0 and s["uid"] == uid, t0, timeout)
 
     async def wait(self, pred, since, timeout=8.0):
-        end = time.time() + timeout
-        while time.time() < end:
-            got = [s for s in self.sent if s["t"] >= since and pred(s)]
+        """since：mark() 给的序号 —— 只看那以后收到的"""
+        end = time.monotonic() + timeout * SLOW
+        while time.monotonic() < end:
+            got = [s for s in self.sent[since:] if pred(s)]
             if got:
                 return got
             self.new_sent.clear()
             try:
-                await asyncio.wait_for(self.new_sent.wait(), max(0.05, end - time.time()))
+                await asyncio.wait_for(self.new_sent.wait(), max(0.05, end - time.monotonic()))
             except asyncio.TimeoutError:
                 pass
         return []
 
     async def ask(self, gid, uid, text, at_bot=True, timeout=8.0):
-        t0 = time.time()
+        t0 = self.mark()
         await self.say(gid, uid, text, at_bot)
         return await self.wait(lambda s: s["gid"] == gid, t0, timeout)
+
+
+# ───────────── 测试用的假「认 AI」（--alone、旁边没有真的时装它，F 照跑）─────────────
+# 说到做到只用认 AI 的两个公开方法（modules/bridge.py 的 is_ai：is_bot 为真、is_human 不为真 = 别人家的 AI），
+# 所以假的就只有这两个 + 跟真的同样写法的「/认ai 标记 <号>」（管理员才能用）。不拦消息、不调模型、不打日志
+AIGUARD_NAME = "astrbot_plugin_fatfish_aiguard"
+FAKE_AIGUARD = '''
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Context, Star
+
+
+class FakeAIGuard(Star):
+    """e2e 测试用的假认 AI：只有公开方法 is_bot / is_human 和管理员指令「/认ai 标记 <号>」"""
+
+    def __init__(self, context: Context, config=None):
+        super().__init__(context)
+        self.bots = set()
+
+    def is_bot(self, uid):
+        return str(uid) in self.bots
+
+    def is_human(self, uid):
+        return False
+
+    @filter.command_group("认ai")
+    def aiguard(self):
+        pass
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @aiguard.command("标记")
+    async def cmd_mark(self, event: AstrMessageEvent, qq: str = ""):
+        qq = str(qq or "").strip()
+        if not qq.isdigit():
+            yield event.plain_result("用法：/认ai 标记 <号>（测试用的假认 AI）")
+            return
+        self.bots.add(qq)
+        yield event.plain_result("好，标成别人家的 AI 了（测试用的假认 AI）")
+'''
+
+
+def add_fake_plugin(name, code):
+    p = ROOT / "data" / "plugins" / name
+    p.mkdir(parents=True, exist_ok=True)
+    (p / "metadata.yaml").write_text(f"name: {name}\ndisplay_name: {name}\ndesc: e2e 测试用\nversion: v0.0.1\nauthor: e2e\n"
+                                     "repo: https://example.invalid/e2e\n", encoding="utf-8")
+    (p / "main.py").write_text(code, encoding="utf-8")
 
 
 def setup_root():
@@ -320,6 +390,8 @@ def setup_root():
     shutil.copytree(PLUGIN_SRC, ROOT / "data" / "plugins" / PNAME, ignore=ign)
     if AIGUARD_SRC:
         shutil.copytree(AIGUARD_SRC, ROOT / "data" / "plugins" / AIGUARD_SRC.name, ignore=ign)
+    else:
+        add_fake_plugin(AIGUARD_NAME, FAKE_AIGUARD)
     code = f"from astrbot.core.config.astrbot_config import AstrBotConfig;AstrBotConfig(config_path=r'{ROOT / 'data' / 'cmd_config.json'}')"
     subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True, capture_output=True)
     p = ROOT / "data" / "cmd_config.json"
@@ -359,10 +431,11 @@ async def main():
     api = f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/extensions/{PNAME}"
     http = aiohttp.ClientSession()
 
-    async def state():
+    async def state(full=True):
+        """面板 state：默认打码（第 1 批起）—— 这里按原号找人，带 full=1；隐私守护那一次不带"""
         for _ in range(3):
             try:
-                async with http.get(f"{api}/state", headers=hdr) as r:
+                async with http.get(f"{api}/state", headers=hdr, params={"full": "1"} if full else None) as r:
                     d = await r.json(content_type=None)
                 return (d or {}).get("data") or {}
             except Exception:
@@ -374,9 +447,9 @@ async def main():
             return r.status, await r.json(content_type=None)
 
     async def until(fn, timeout=12.0):
-        end = time.time() + timeout
+        end = time.monotonic() + timeout * SLOW
         st = {}
-        while time.time() < end:
+        while time.monotonic() < end:
             st = await state()
             try:
                 if fn(st):
@@ -423,7 +496,7 @@ async def main():
 
         # ═════════ C 到点 ═════════
         print("\n[C 拨钟到 8 点 → 主动发了一条、@ 了阿木]")
-        t0 = time.time()
+        t0 = qq.mark()
         code, d = await action(op="test_clock", offset=float(t1["due"]) - time.time() + 5)
         check(code == 200 and (d.get("data") or {}).get("offset"), "测试钩子：把插件的「现在几点」拨到 8 点", d)
         got = await qq.wait(lambda s: s["gid"] == G1 and str(AMU) in s["at"], t0, timeout=15)
@@ -463,7 +536,7 @@ async def main():
         got = await qq.ask(G1, XC, "/说到做到 全部", at_bot=False)
         check(got and "只有管理员" in got[-1]["text"], "不是管理员看不了全部", got)
         got = await qq.ask(G1, ADMIN, "/说到做到 全部", at_bot=False)
-        check(got and "提醒他喝水" in got[-1]["text"] and "阿木" in got[-1]["text"], "管理员看全部", got)
+        check(got and "提醒他喝水" in got[-1]["text"] and "阿*" in got[-1]["text"] and "阿木" not in got[-1]["text"], "管理员看全部（名字打码）", got)
         got = await qq.ask(G1, AMU, f"/说到做到 取消 {t3['n']}", at_bot=False)
         check(got and "取消了" in got[-1]["text"], "本人能取消", got)
         st = await state()
@@ -499,32 +572,31 @@ async def main():
         check("你刚回来" not in (chat_calls[-1]["last"] if chat_calls else ""), "「你刚回来」只说一次")
 
         # ═════════ F 别人家的 AI ═════════
-        if AIGUARD_SRC:
-            print("\n[F 跟认 AI 一起装：AI 约的事不进表、AI 叫不醒]")
-            got = await qq.ask(G1, ADMIN, f"/认ai 标记 {BOTX}", at_bot=False)
-            check(got and "标成别人家的 AI" in got[-1]["text"], "（准备）管理员把「隔壁的机器人」标成 AI", got)
-            n_ex = len(extract_calls)
-            got = await qq.ask(G1, BOTX, "明天早上8点提醒我交作业")
-            check(got and "明天早上 8 点提醒你交作业" in got[-1]["text"], "它 @ 机器人约提醒：机器人照样回了", got)
-            await asyncio.sleep(2.5)
-            st = await state()
-            check(not task_of(st, "提醒他交作业", BOTX), "跟 AI 约的事不进表")
-            check(len(extract_calls) == n_ex, "也不为它花钱去抽")
-            await asyncio.sleep(1.5)
-            got = await qq.ask(G3, AMU, "晚安啦")
-            check(got and "我去睡了" in got[-1]["text"], "（准备）另一个群里机器人说「我去睡了」")
-            st = await until(lambda s: any(h["conv"].endswith(f":{G3}") for h in (s.get("holds") or {}).get("live") or []))
-            await action(op="test_clock", offset=float(st.get("offset") or 0) + 150)  # 过了刚说完的那 2 分钟
-            await asyncio.sleep(1.5)
-            check(not await qq.ask(G3, BOTX, "醒醒", timeout=3.5), "别人家的 AI @：不算人，叫不醒")
-            await asyncio.sleep(1.2)
-            got = await qq.ask(G3, AZ, "醒醒")
-            check(bool(got), "真人一 @ → 醒了", got)
-            st = await state()
-            hist = [b for b in (st.get("holds") or {}).get("hist") or [] if str(b.get("conv", "")).endswith(f":{G3}")]
-            check(hist and hist[-1]["how"] == "woke" and hist[-1]["by"] == "阿珍", "记着是阿珍叫醒的（不是 AI）", hist)
-        else:
-            print("\n[F 跳过：旁边没有认 AI 插件]")
+        # 第 2 轮起这一节总跑：旁边有真的认 AI 就装真的（family 任务），否则（--alone）装上面那个假的（只有公开方法 is_bot / is_human）
+        print("\n[F 跟认 AI 一起装" + ("（真的认 AI）" if AIGUARD_SRC else "（测试用的假认 AI：只有公开方法 is_bot / is_human）")
+              + "：AI 约的事不进表、AI 叫不醒]")
+        got = await qq.ask(G1, ADMIN, f"/认ai 标记 {BOTX}", at_bot=False)
+        check(got and "标成别人家的 AI" in got[-1]["text"], "（准备）管理员把「隔壁的机器人」标成 AI", got)
+        n_ex = len(extract_calls)
+        got = await qq.ask(G1, BOTX, "明天早上8点提醒我交作业")
+        check(got and "明天早上 8 点提醒你交作业" in got[-1]["text"], "它 @ 机器人约提醒：机器人照样回了", got)
+        await asyncio.sleep(2.5)
+        st = await state()
+        check(not task_of(st, "提醒他交作业", BOTX), "跟 AI 约的事不进表")
+        check(len(extract_calls) == n_ex, "也不为它花钱去抽")
+        await asyncio.sleep(1.5)
+        got = await qq.ask(G3, AMU, "晚安啦")
+        check(got and "我去睡了" in got[-1]["text"], "（准备）另一个群里机器人说「我去睡了」")
+        st = await until(lambda s: any(h["conv"].endswith(f":{G3}") for h in (s.get("holds") or {}).get("live") or []))
+        await action(op="test_clock", offset=float(st.get("offset") or 0) + 150)  # 过了刚说完的那 2 分钟
+        await asyncio.sleep(1.5)
+        check(not await qq.ask(G3, BOTX, "醒醒", timeout=3.5), "别人家的 AI @：不算人，叫不醒")
+        await asyncio.sleep(1.2)
+        got = await qq.ask(G3, AZ, "醒醒")
+        check(bool(got), "真人一 @ → 醒了", got)
+        st = await state()
+        hist = [b for b in (st.get("holds") or {}).get("hist") or [] if str(b.get("conv", "")).endswith(f":{G3}")]
+        check(hist and hist[-1]["how"] == "woke" and hist[-1]["by"] == "阿珍", "记着是阿珍叫醒的（不是 AI）", hist)
 
         # ═════════ G 面板 ═════════
         print("\n[G 面板接口]")
@@ -543,15 +615,46 @@ async def main():
         check(bool(await qq.ask(G2, LW, "回来了吗", at_bot=False)), "面板结束以后照常接")
         async with http.get(f"{api}/state") as r:
             check(r.status in (401, 403), f"没登录读不到（{r.status}）")
-        async with http.get(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/views/panel", headers=hdr) as r:
-            raw = json.dumps(await r.json(content_type=None), ensure_ascii=False)
-        m = re.search(r'"([^"]*/_t/[^"]*)"', raw)
-        check(r.status == 200 and m, "面板页 panel 认出来了", raw[:300])
-        if m:
+        # （e2e 第 2 轮）面板页的 /_t/ 地址带的 token 有 iat（4.30 plugin_page_service.py:716-727），PyJWT 校验时 iat 比现在晚就拒；
+        # WSL 的钟会往回跳一两秒（11-27 实测 2.2 秒），刚发的 token 就成了「还没生效」→ 拿不到页面。换一个新 token 再拿，最多 3 次
+        m, html, st1, st2, raw = None, "", 0, 0, ""
+        for _ in range(3):
+            async with http.get(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/views/panel", headers=hdr) as r:
+                raw = json.dumps(await r.json(content_type=None), ensure_ascii=False)
+                st1 = r.status
+            m = re.search(r'"([^"]*/_t/[^"]*)"', raw)
+            if not m:
+                break
             u = m.group(1)
             async with http.get(u if u.startswith("http") else f"http://127.0.0.1:{DASH_PORT}{u}", headers=hdr) as r2:
-                html = await r2.text()
-            check(r2.status == 200 and "鱼力max · 说到做到" in html and "bridge-sdk.js" in html, "面板页 HTML 拿得到、AstrBot 插上了桥接脚本")
+                html, st2 = await r2.text(), r2.status
+            if st2 == 200:
+                break
+            await asyncio.sleep(2.5 * SLOW)
+        check(st1 == 200 and m, "面板页 panel 认出来了", raw[:300])
+        if m:
+            check(st2 == 200 and "鱼力max · 说到做到" in html and "bridge-sdk.js" in html, "面板页 HTML 拿得到、AstrBot 插上了桥接脚本",
+                  (st2, html[:200]))
+            check("AstrBotPluginView" in html and "哪里不对" in html and "显示完整号码" in html and "localStorage" not in html,
+                  "面板页是统一骨架（桥、标签页、显示完整号码，不用浏览器存储）")
+        # 面板的新接口：state 的新键、doctor / spend（统一做法四.2）
+        st9 = await state()
+        check(st9.get("version") and st9.get("astrbot") and isinstance(st9.get("today"), dict) and isinstance(st9.get("rejects"), dict),
+              "state 带 version / astrbot / today / rejects", {k: st9.get(k) for k in ("version", "astrbot", "today")})
+        async with http.get(f"{api}/doctor", headers=hdr) as r:
+            dj = await r.json(content_type=None)
+        async with http.get(f"{api}/spend", headers=hdr) as r:
+            sj = await r.json(content_type=None)
+        dd, sd = (dj or {}).get("data") or {}, (sj or {}).get("data") or {}
+        check(dj.get("status") == "ok" and dd.get("items") and dd.get("faq") and sj.get("status") == "ok"
+              and [x["id"] for x in sd.get("rows") or []] == ["extract", "speak", "preview"] and sd.get("headline"),
+              "GET doctor / spend 在真 AstrBot 上能用", (dj.get("message"), sj.get("message"), sd.get("headline")))
+        ex9 = next((x for x in sd.get("rows") or [] if x["id"] == "extract"), {})
+        check(ex9.get("calls", 0) >= 1 and ex9.get("today", {}).get("tok", 0) > 0, "花费页记着今天的抽取次数和 token", ex9.get("today"))
+        code, d = await action(op="end_awake", id="nope")
+        check(code == 200 and d.get("status") == "error", "end_awake 认不出的编号 → 一句人话的 error", d)
+        async with http.get(f"{api}/spend") as r:
+            check(r.status in (401, 403), f"没登录读不到花费（{r.status}）")
 
         # ═════════ I 私聊 ═════════
         print("\n[I 私聊里答应的：到点私聊发给他（不 @）]")
@@ -567,8 +670,9 @@ async def main():
         check(got and "请私聊我" in got[-1]["text"] and "喝水" not in got[-1]["text"] and str(AMU) not in got[-1]["text"],
               "管理员在群里发 /说到做到 全部：只列本群的，别人私聊里的提醒和 QQ 号不贴进群", got)
         got = await qq.ask_private(ADMIN, "/说到做到 全部")
-        check(got and "提醒他喝水" in got[-1]["text"] and f"私聊 {AMU}" in got[-1]["text"], "私聊里发：管理员看得到全部（带在哪、QQ 号）", got)
-        t0 = time.time()
+        check(got and "提醒他喝水" in got[-1]["text"] and "私聊 人#" in got[-1]["text"] and str(AMU) not in got[-1]["text"],
+              "私聊里发：管理员看得到全部（在哪 / 给谁打码）", got)
+        t0 = qq.mark()
         await action(op="test_clock", offset=float(st.get("offset") or 0) + 11 * 60)
         got = await qq.wait(lambda s: s["gid"] == 0 and s["uid"] == AMU, t0, timeout=15)
         check(got and got[0]["text"] == "该喝水啦" and not got[0]["at"], "到点了：私聊发给他（不 @）", got)
@@ -598,7 +702,7 @@ async def main():
         await qq.ask(G1, AMU, "10分钟后提醒我浇花")
         st = await until(lambda s: any(t["what"] == "提醒他浇花" and t["status"] == "pending" for t in s.get("pending") or []))
         check(any(t["what"] == "提醒他浇花" for t in st.get("pending") or []), "（准备）记上了「10 分钟后提醒他浇花」")
-        t0 = time.time()
+        t0 = qq.mark()
         await action(op="test_clock", offset=float(st.get("offset") or 0) + 11 * 60)
         got = await qq.wait(lambda s: s["gid"] == G1 and str(AMU) in s["at"], t0, timeout=40)
         check(got and got[0]["text"].strip().startswith("（系统提示）到点了：提醒他浇花（") and got[0]["text"].strip().endswith("答应的）"),
@@ -640,7 +744,7 @@ async def main():
         check(tries == 4, f"拒收期间：到点试 1 次 + 1、2、5 分钟后各 1 次 = {tries} 次（不是每分钟一次）", qq.send_tries[-6:])
         check(len([x for x in speak_calls if "开会" in x]) == n_speak + 1, "回退检查：那句只叫模型写了 1 次（重试只重发）")
         qq.fail_groups.discard(G5)
-        t0 = time.time()
+        t0 = qq.mark()
         off += 610
         await action(op="test_clock", offset=off)
         got = await qq.wait(lambda s: s["gid"] == G5 and str(AMU) in s["at"], t0, timeout=15)
@@ -666,7 +770,7 @@ async def main():
         env2 = dict(base_env, FATFISH_PROMISE_TEST_OFFSET=str(offset))
         proc = subprocess.Popen([ASTRBOT, "run"], cwd=ROOT, env=env2, stdout=log, stderr=subprocess.STDOUT)
         qq2 = FakeQQ()
-        t0 = time.time()
+        t0 = qq2.mark()
         await qq2.connect()
         st = await until(lambda s: any(t["what"] == "提醒他喝水" and t["status"] == "missed" for t in s.get("past") or []), 20)
         miss = next((t for t in st.get("past") or [] if t["what"] == "提醒他喝水" and t["status"] == "missed"), None)
@@ -693,6 +797,22 @@ async def main():
         check("[说到做到] 记下 #" in text and "做了" in text, "日志里有「记下」「做了」")
         bad_tb = real_tracebacks(text)
         check(not bad_tb, "整个过程 AstrBot 日志里没有 Traceback", bad_tb[:1])
+        # 隐私守护（统一做法一.2 / 五.2，固定最后一条）：不带 full 的 state / doctor / spend 返回、本插件自己的日志行里，
+        # 搜测试用过的每个号码和名字（带 full=1 的那几次是故意要原号，不算）
+        st0 = await state(full=False)
+        async with http.get(f"{api}/doctor", headers=hdr) as r:
+            dj = await r.json(content_type=None)
+        async with http.get(f"{api}/spend", headers=hdr) as r:
+            sj = await r.json(content_type=None)
+        # 本插件（和它带的 fishkit）打的日志行：AstrBot 在行首写 [插件名]；没写插件名的行按「[说到做到]」「[fishkit]」认。
+        # 别的插件的行（family 时真的认 AI 也带着一份 fishkit）不算进来
+        mine = [x for x in log_text().splitlines()
+                if f"] [{PNAME}] [" in x or (("[说到做到]" in x or "[fishkit]" in x) and "] [astrbot_plugin_" not in x)]
+        found = {"state": leaks(json.dumps(st0, ensure_ascii=False)), "doctor": leaks(json.dumps(dj, ensure_ascii=False)),
+                 "spend": leaks(json.dumps(sj, ensure_ascii=False)), "log": sorted({y for x in mine for y in leaks(x)})}
+        check(st0 and st0.get("full") is False and mine and not any(found.values()),
+              f"隐私守护：不带 full 的 state / doctor / spend 返回、本插件的 {len(mine)} 行日志里，测试号码和名字一个都没有",
+              (found, [x for x in mine if leaks(x)][:3]))
         await qq2.ws.close()
     finally:
         await http.close()
