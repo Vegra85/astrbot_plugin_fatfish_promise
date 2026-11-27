@@ -198,8 +198,11 @@ def setup_cfg(cfg):
 
 async def main():
     now = time.time()
-    RUN_AT["8"] = time.strftime("%Y-%m-%dT08:00:00+08:00", time.gmtime(fh.bj_epoch(1, 8, base=now) + fh.BJ))
-    RUN_AT["9"] = time.strftime("%Y-%m-%dT09:00:00+08:00", time.gmtime(fh.bj_epoch(1, 9, base=now) + fh.BJ))
+    # 插件的规矩（core/when.py）：北京时间凌晨 5 点以前说的「明早」= 睡醒以后那个白天 = 日历上的今天。按日历「明天」算的话，
+    # 北京 0～5 点（UTC 16～21 点，每周一 03:17 的定时那次也在里面）跑时 run_at 跟插件认的差一天、对不上
+    md = 0 if time.gmtime(now + fh.BJ).tm_hour < 5 else 1
+    RUN_AT["8"] = time.strftime("%Y-%m-%dT08:00:00+08:00", time.gmtime(fh.bj_epoch(md, 8, base=now) + fh.BJ))
+    RUN_AT["9"] = time.strftime("%Y-%m-%dT09:00:00+08:00", time.gmtime(fh.bj_epoch(md, 9, base=now) + fh.BJ))
     RUN_AT["late"] = time.strftime("%Y-%m-%dT23:00:00+08:00", time.gmtime(fh.bj_epoch(1, 23, base=now) + fh.BJ))
     await model.start()
     host = fh.Host(SRC, model, "promise-host", SELF, admins=[ADMIN],
