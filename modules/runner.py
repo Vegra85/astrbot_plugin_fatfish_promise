@@ -124,7 +124,7 @@ class Runner:
     # ───────── 打码 / 记一笔 ─────────
     @property
     def mask(self):
-        """宿主的打码器（main.py 的 masker：九个鱼力max 插件共用一份盐）；宿主没有（单测的假宿主）→ 自己的临时一份"""
+        """宿主的打码器（main.py 的 masker：盐存在本插件自己的数据目录）；宿主没有（单测的假宿主）→ 自己的临时一份"""
         m = getattr(self.h, "masker", None)
         if m is None:
             if self._own_mask is None:

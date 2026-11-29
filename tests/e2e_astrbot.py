@@ -797,6 +797,11 @@ async def main():
         check("[说到做到] 记下 #" in text and "做了" in text, "日志里有「记下」「做了」")
         bad_tb = real_tracebacks(text)
         check(not bad_tb, "整个过程 AstrBot 日志里没有 Traceback", bad_tb[:1])
+        # （11-29 v0.2.1，插件市场规则：插件只写自己的 data/plugin_data/<插件名>/）除了装着的插件（本插件、认 AI）各自的目录没有别的
+        pd, installed = ROOT / "data" / "plugin_data", {x.name for x in (ROOT / "data" / "plugins").iterdir() if x.is_dir()}
+        extra = sorted(x.name for x in pd.iterdir() if not (x.is_dir() and x.name in installed)) if pd.is_dir() else []
+        check((pd / PNAME / "fishkit_mask_salt.txt").exists() and not extra,
+              "data/plugin_data 下只有装着的插件自己的目录（本插件的盐在它自己目录里），没建 fatfish_common 之类别的目录或文件", extra)
         # 隐私守护（统一做法一.2 / 五.2，固定最后一条）：不带 full 的 state / doctor / spend 返回、本插件自己的日志行里，
         # 搜测试用过的每个号码和名字（带 full=1 的那几次是故意要原号，不算）
         st0 = await state(full=False)

@@ -45,7 +45,9 @@
 后台每 20 秒（modules/runner.py）：约束到点、临时醒着到点接着睡、承诺表到点去做。
 纯逻辑在 core/（不依赖 AstrBot，有单测），跟 AstrBot 打交道的在 modules/；鱼力max 共用的小工具在 fishkit.py（九份一模一样，不改）。
 隐私（鱼力max 统一做法一.2）：日志、「最近发生的」、面板接口、指令回复里，对话写成群# / 私聊（人#）编号、名字只留第一个字、
-  原话截短（core/privacy.py，打码器 self.masker 九个插件共用一份盐）；面板带 full=1 才给原号；存档里照旧存原号（到点要用）。
+  原话截短（core/privacy.py，打码器 self.masker：盐只存本插件自己的数据目录，同一个群在各插件里编号不一样）；面板带 full=1 才给原号；
+  存档里照旧存原号（到点要用）。存档、盐只放自己的 data/plugin_data/<插件名>/（插件市场规则），不碰别的插件和 AstrBot 的文件，
+  要别人的东西只走公开接口（兄弟插件的公开方法、context 的配置接口），拿不到就降级。
 谁能管（统一做法一.8）：只认 AstrBot 管理员（管全局）和 QQ 给的群身份（群主 / 群管理员只管本群）；改群名片冒充没用。
 花钱（统一做法一.3）：抽取、到点那句两处额外调模型，各有每日上限（抽取另有每个对话每小时上限），先占名额、失败不扣、
   连续失败 5 次停 10 分钟；账本 self.ledger（fishkit 的 CostLedger，存在 promise.json 的 ledger 节），名额 self.spend（core/spend.py）。
@@ -117,7 +119,7 @@ release_angel = fk.release_angel
 PLUGIN_NAME = "astrbot_plugin_fatfish_promise"
 DISPLAY_NAME = "鱼力max · 说到做到"
 # 版本号不带 v（日志、体检、面板自己加）；跟 metadata.yaml 的 version、CHANGELOG 第一节一样（契约检查、tests/test_files.py 对）
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 TAG = "[说到做到]"
 # （11-27 复查 15）入口闸门 / 等待钩子：max - 1 —— 排在认 AI（max）之后、AstrBot 自带「群聊上下文感知 / 主动回复」（max - 2）之前：
 # 自带的主动回复一 yield request_llm 就当场跑 agent 阶段（4.30 先截追加输入），入口得先判完、给要挡的这条设上 agent_stop_requested。
@@ -157,7 +159,6 @@ PERSON = fk.PERSON_ORIGINS  # 真人（含掉线补回重放的真人消息）
 SCHEDULED = ("cron", "background_task", "subagent")  # fishkit.event_origin 里这几种 = 用户自己让 AstrBot 定的事
 PROACTIVE_EXTRAS = ("conversa_proactive", "is_proactive", "proactive")
 ORIGIN_TEXT = {"proactive": "别的插件替它主动开口", "scheduled": "定时任务", "synthetic": "别的插件造的消息", "ours": "鱼力max 别的插件发起的"}
-SHARED_DIR = "fatfish_common"  # 鱼力max 九个插件共用的目录（data/plugin_data/fatfish_common）：打码的盐放这儿，同一个号在每个插件里编号一样
 FULL_LOG_GAP = 60  # 「面板打开了完整号码显示」这行日志：两个页面一开一关来回切时，最多一分钟一行
 DEFAULT_TZ = "Asia/Shanghai"  # basic.tz 留空、AstrBot 也没配时区（两版的默认都是它）
 TZ_FROM = {"plugin": "", "astrbot": "（跟 AstrBot）", "default": "（AstrBot 没配时区）", "server": "（跟服务器）",
@@ -322,8 +323,9 @@ class FatfishPromise(Star):
         except Exception:
             self.data_dir = Path(os.getcwd()) / "data" / "plugin_data" / PLUGIN_NAME
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        # 打码器：盐放在九个鱼力max 插件共用的目录（同一个群 / 人在每个插件里编号一样）；那儿写不了 → 自己的数据目录
-        self.masker = fk.Masker.from_dir(self.data_dir, shared_dir=self.data_dir.parent / SHARED_DIR)
+        # 打码器：盐只存本插件自己的数据目录（插件市场规则：插件只写 data/plugin_data/<插件名>/），同一个群在各插件里编号不一样；
+        # 老版本放在 plugin_data/fatfish_common/ 的那份不读、不删、不迁移（在目录外面）。这儿写不了 → 只在内存里（重启后编号会变）
+        self.masker = fk.Masker.from_dir(self.data_dir)
         self._scrub = None
         self._full_on, self._full_logged = False, 0.0
         self.test = os.environ.get(TEST_ENV) == "1"

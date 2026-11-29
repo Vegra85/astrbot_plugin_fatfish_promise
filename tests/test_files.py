@@ -244,8 +244,10 @@ cl = (d / "CHANGELOG.md").read_text(encoding="utf-8")
 heads = re.findall(r"(?m)^## (v\d+\.\d+\.\d+)（(\d{4}-\d{2}-\d{2})）$", cl)
 check(cl.startswith("# 更新日志\n\n## ") and heads and heads[0][0] == VER, f"CHANGELOG 最上面一节就是 metadata 的这一版（{VER}）", heads[:2])
 top = cl.split("\n## ")[1] if "\n## " in cl else ""
-check("一句话：" in top and "**升级须知**" in top and top.find("**升级须知**") < top.find("- **") and "（promise-" in top and "{{" not in cl,
-      "这一版那节：一句话、升级须知在最前、「修了」带差距清单编号、没有没填的占位符")
+# （11-29 v0.2.1）小版本那节可以没有「修了」（只挪了盐）：有「修了」才要差距清单编号
+check("一句话：" in top and "**升级须知**" in top and top.find("**升级须知**") < top.find("- **")
+      and ("**修了**" not in top or "（promise-" in top) and "{{" not in cl,
+      "这一版那节：一句话、升级须知在最前、有「修了」就带差距清单编号、没有没填的占位符")
 check(len(heads) == len(set(h[0] for h in heads)) and ("v0.1.0", "2026-11-08") in heads, "老的几节都留着（v0.1.0 起），版本号不重复", heads)
 check(not (d / "requirements.txt").exists(), "不要第三方库（没有 requirements.txt）")
 

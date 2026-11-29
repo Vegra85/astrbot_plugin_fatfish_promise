@@ -494,6 +494,9 @@ async def main():
               (why, runs[:1]))
         bad_tb = fh.real_tracebacks(text, expected=("Error code: 500 - fake extract down",))
         check(not bad_tb, "整个过程 AstrBot 日志里没有 Traceback（G 节故意让抽取 500、AstrBot 自己打的那段不算）", bad_tb[:1])
+        extra = host.foreign_plugin_data()
+        check(host.data_dir.is_dir() and (host.data_dir / "fishkit_mask_salt.txt").exists() and not extra,
+              "（11-29）data/plugin_data 下只有本插件自己的目录（盐也在里面），没建 fatfish_common 之类别的目录或文件", extra)
         st0 = await host.state(full=False)
         dj = await host.doctor()
         sj = await host.spend()

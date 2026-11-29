@@ -7,7 +7,8 @@
   - 带 full=1 的 snapshot（面板「显示完整号码」）里有：照老名字给原值，另加 raw_id / raw_name；
     打开那一下记一行不带号码的日志，一直开着轮询不再写；
   - 升级前记的「最近发生的」（那会儿没打码）默认也按打码显示；
-  - 两个插件实例共用 fatfish_common 的盐：同一个号编号一样；
+  - （11-29 v0.2.1）盐只存插件自己的数据目录（插件市场规则）：两个实例（= 两个插件）各存各的、编号不一样；
+    老版本留下的 fatfish_common/ 那份盐不读、不删、不改；plugin_data 下除了插件自己的目录不建别的；
   - initialize 给插件专属 logger 装上日志兜底、terminate 摘掉；拿到的是全局 logger 就不碰；
   - （11-27 promise-13）没记上的原因都记成事件：reject（核对没通过 / 抽取超时）、skip（对方是别人家的 AI）、
     yield（让给了 AstrBot 自带的定时任务）都带 cat 和打码的人键 uk / 对话键 ck，字里没有原号、没有名字。
@@ -422,13 +423,30 @@ async def main():
     check(len(hctx.sent) == 1 and ph.holds.d.get("told") and not leaks(told) and G1 not in told,
           "硬睡档挡住阿木两次：系统提示照样只发一次；存档里「告诉过谁」的键是编码，没有群号、QQ 号", (hctx.sent, told))
 
-    print("\n[6 两个插件实例共用 fatfish_common 的盐：同一个号编号一样]")
+    print("\n[6 （11-29 v0.2.1）盐只存插件自己的数据目录：各存各的，老的 fatfish_common 不读、不删]")
     p2, _, _ = plugin()
-    salt = TMP / "fatfish_common" / "fishkit_mask_salt.txt"
-    check(salt.exists() and not (p.data_dir / "fishkit_mask_salt.txt").exists(), "盐在 data/plugin_data/fatfish_common/ 下（不在插件自己的目录里）")
-    check(p.data_dir != p2.data_dir and p2.masker.uid(AMU) == p.masker.uid(AMU) and p2.masker.gid("7001") == p.masker.gid("7001"),
-          "两个实例：同一个人、同一个群编号一样", (p.masker.uid(AMU), p2.masker.uid(AMU)))
+    own = p.data_dir / "fishkit_mask_salt.txt"
+    check(own.exists() and (p2.data_dir / "fishkit_mask_salt.txt").exists() and not (TMP / "fatfish_common").exists(),
+          "盐在插件自己的数据目录里（data/plugin_data/<插件名>/fishkit_mask_salt.txt）；没建 fatfish_common/", sorted(x.name for x in TMP.iterdir()))
+    check(p.data_dir != p2.data_dir and p2.masker.uid(AMU) != p.masker.uid(AMU) and p2.masker.gid("7001") != p.masker.gid("7001"),
+          "两个实例（两个数据目录 = 两个插件）各用各的盐：同一个人、同一个群编号不一样", (p.masker.uid(AMU), p2.masker.uid(AMU)))
+    again = M.fk.Masker.from_dir(p.data_dir)  # 重启以后：同一个数据目录再读一遍
+    check(not again.ephemeral and again.uid(AMU) == p.masker.uid(AMU) and again.gid("7001") == p.masker.gid("7001"),
+          "同一个数据目录再读一遍（重启）：编号跟原来一样")
     check(p.masker.uid(AMU) != p.masker.uid(XC) and not leaks(p.masker.uid(AMU)), "不同的人编号不同；编号里没有原号")
+    old_dir = TMP / "fatfish_common"
+    old_dir.mkdir()
+    old_salt = old_dir / "fishkit_mask_salt.txt"
+    old_salt.write_text("old-shared-salt-from-v0.2.0-abcdefghijklmnop", encoding="utf-8")
+    old_mt = old_salt.stat().st_mtime_ns
+    p4, _, _ = plugin()
+    old_mk = M.fk.Masker("old-shared-salt-from-v0.2.0-abcdefghijklmnop")
+    check(p4.masker.uid(AMU) != old_mk.uid(AMU) and p4.masker.gid("7001") != old_mk.gid("7001")
+          and (p4.data_dir / "fishkit_mask_salt.txt").read_text(encoding="utf-8").strip() != old_salt.read_text(encoding="utf-8").strip(),
+          "老装的人 plugin_data/fatfish_common/ 里有盐：不读（自己目录里新建一份，编号跟老的不一样）")
+    check(old_salt.read_text(encoding="utf-8") == "old-shared-salt-from-v0.2.0-abcdefghijklmnop" and old_salt.stat().st_mtime_ns == old_mt
+          and [x.name for x in old_dir.iterdir()] == ["fishkit_mask_salt.txt"], "老的那份不删、不改，那个目录里也没多出东西")
+    # 老目录留着（假 get_data_dir 按 TMP 里有几项起名，删了会让后面的实例撞上同一个目录）；最后一节再看一遍它没被动过
 
     print("\n[7 日志兜底：initialize 装上、terminate 摘掉；全局 logger 不碰]")
     await p2.initialize()
@@ -444,6 +462,14 @@ async def main():
     await p3.terminate()
     await reasons()
     await woke_resume()
+    print("\n[10 （11-29 v0.2.1）plugin_data 下只有插件自己的目录：这里起过的每个实例都只写它自己那个]")
+    old_dir = TMP / "fatfish_common"  # 第 6 节故意放的「老装的人留下的共用盐」
+    ents = [x for x in TMP.iterdir() if x != old_dir]  # 假的 StarTools.get_data_dir 给的都是 TMP/<插件名>_<几>：TMP 就是 plugin_data
+    extra = [x.name for x in ents if not (x.is_dir() and x.name.startswith(PNAME + "_"))]
+    check(len(ents) >= 5 and not extra, f"临时 plugin_data 里另外 {len(ents)} 项都是插件自己的数据目录，没有别的目录或文件", extra)
+    check([x.name for x in old_dir.iterdir()] == ["fishkit_mask_salt.txt"]
+          and (old_dir / "fishkit_mask_salt.txt").read_text(encoding="utf-8") == "old-shared-salt-from-v0.2.0-abcdefghijklmnop",
+          "第 6 节放的老 fatfish_common/：后面起的实例也没读写它（还是那一个文件、内容没变）")
 
 
 async def woke_resume():
@@ -531,13 +557,18 @@ async def reasons():
     ps.clock = lambda: DAY
     await ps.after_sent(Ev(XC, ask, reply="好的小橙 明早8点提醒你交作业"))
     await drain(ps)
-    evs = [x for x in p.store.data["events"] if x["kind"] in ("reject", "skip", "yield")] + [x for x in ps.store.data["events"] if x["kind"] == "reject"]
+    evs_p = [x for x in p.store.data["events"] if x["kind"] in ("reject", "skip", "yield")]
+    evs_ps = [x for x in ps.store.data["events"] if x["kind"] == "reject"]
+    evs = evs_p + evs_ps
     got = {(x["kind"], x.get("cat")) for x in evs}
     check({("skip", "ai"), ("yield", "future_task"), ("reject", "quote"), ("reject", "timeout")} <= got,
           "四种都记了：别人家的 AI（skip/ai）、让给定时任务（yield/future_task）、抄的话对不上（reject/quote）、抽取超时（reject/timeout）", sorted(got))
     check(not p.table.pending() and not ps.table.pending(), "（准备）三件都没进表")
     keys_ok = all(re.fullmatch(r"u:[a-z]{12}", x.get("uk", "")) and re.fullmatch(r"c:[a-z]{12}", x.get("ck", "")) for x in evs)
-    check(evs and keys_ok and {x["uk"] for x in evs if x["kind"] == "skip"} == {p.masker.key("u", LW)} and all(x["ck"] == p.masker.key("c", G1) for x in evs),
+    # （11-29 v0.2.1）p 和 ps 是两个实例 = 两个数据目录、两份盐：各自的事件按各自的打码器对
+    check(evs_p and evs_ps and keys_ok and {x["uk"] for x in evs if x["kind"] == "skip"} == {p.masker.key("u", LW)}
+          and all(x["ck"] == p.masker.key("c", G1) for x in evs_p) and all(x["ck"] == ps.masker.key("c", G1) for x in evs_ps)
+          and all(x["uk"] == ps.masker.key("u", XC) for x in evs_ps),
           "每条都带人键 uk / 对话键 ck（masker.key：12 个字母，没有数字），按人、按对话分得开", [(x["kind"], x.get("uk"), x.get("ck")) for x in evs])
     bad = [(x["text"], leaks(x["text"])) for x in evs if leaks(x["text"])]
     check(not bad and all(x.get("masked") for x in evs), "这几条事件的字里没有原号、没有名字（名字只留第一个字），都带 masked 标记", bad or [x["text"] for x in evs])

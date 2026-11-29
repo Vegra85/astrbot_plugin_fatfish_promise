@@ -542,6 +542,16 @@ class Host:
     def data_dir(self):
         return self.root / "data" / "plugin_data" / self.pname
 
+    def foreign_plugin_data(self):
+        """（11-29 v0.2.1，插件市场规则：插件只写自己的 data/plugin_data/<插件名>/）临时 AstrBot 的 data/plugin_data 下
+        不是哪个装着的插件（data/plugins 里的目录名）自己那个目录的东西 → [名字]，比如老版本建的共用盐目录 fatfish_common"""
+        pd = self.root / "data" / "plugin_data"
+        if not pd.is_dir():
+            return []
+        plugins = self.root / "data" / "plugins"
+        ok = {self.pname} | ({x.name for x in plugins.iterdir() if x.is_dir()} if plugins.is_dir() else set())
+        return sorted(x.name for x in pd.iterdir() if not (x.is_dir() and x.name in ok))
+
     def setup(self, patch=None, plugin_conf=None):
         """astrbot init、拷插件（不带 tests）、写好 AstrBot 配置（假 QQ、假模型、管理员、面板端口）；patch(cfg) 再改几项；
         plugin_conf：插件配置文件先写好（{分组: {键: 值}}，没写的 AstrBot 补默认值）"""
