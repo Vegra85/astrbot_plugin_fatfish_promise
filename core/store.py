@@ -144,7 +144,7 @@ class Store:
             except OSError as e:  # 被别的程序独占着：等一会儿再读
                 if i >= READ_TRIES - 1:
                     self.readonly, self.loaded_from = True, "unreadable"
-                    self.problem = "存档读不了（多半被杀毒 / 同步盘 / 备份软件占着）：这次运行不写盘（不拿空表盖掉它），占用解除后重启插件"
+                    self.problem = "存档读不了（多半被杀毒 / 同步盘 / 备份软件占着）：这次运行不写盘（不拿空表盖掉它），占用解除后重载插件（插件卡片底部的刷新图标）"
                     self.warn(f"{self.problem}：{e!r}")
                     return {}
                 time.sleep(0.15)

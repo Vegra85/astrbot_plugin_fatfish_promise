@@ -492,7 +492,7 @@ check(len(aw) == 1 and aw[0]["left_min"] == 9 and aw[0]["text"] == "临时醒着
 print("\n[14 （promise-05）规则先记上的那条：抽取回来确认 / 撤掉]")
 h, logs = fresh()
 p, _ = h.declare(G1, G1, "group", "sleep", "我去睡了", None, now=DAY, provisional=True)
-check(p["provisional"] and "规则先认的，等抽取确认" in p["plan"] and h.live(G1, DAY + 1) == [p] and gate(h, LW, DAY + 10, directed=False)["block"],
+check(p["provisional"] and "规则先认的，等后台再认一遍" in p["plan"] and h.live(G1, DAY + 1) == [p] and gate(h, LW, DAY + 10, directed=False)["block"],
       "先记上（带记号）：马上就挡", p)
 sn = h.snapshot(DAY + 20)
 check(sn["live"][0]["provisional"] is True, "面板看得到这条是规则先记上的")

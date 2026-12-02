@@ -28,7 +28,7 @@
                                     不发表情包期间把「找表情」那种工具从这一轮拿掉；（复查 16）别的插件自己跑、不经过等待钩子的那一轮
                                     （Conversa 在 4.29.4 上）：睡 / 离开 / 潜水 / 少说期间在这儿停下
   调完工具（-1000）                 send_message_to_user 发到这个对话的字 → 跟它说出口的话一样认（最终回复跟它一样时，发完那一步不来）；
-                                    future_task 定成了（create / edit、结果不是 error:）→ 记在事件上：抽出同一时间的到点的事就让路（promise-02）
+                                    future_task 定成了（create / edit、结果不是 error:）→ 记在事件上：这一轮整个交给 AstrBot（v0.3.0）
   模型回完（-1000）                 只在这一轮流式输出时用：发完那一步可能不来、发送前也拿不到全文，从模型原文里认
   发送前（sys.maxsize - 10）        先把要发的字存下（AstrBot 在所有发送前钩子之后才做 TTS / 文转图 / 合并转发 / 插思考，promise-C1；
                                     （复查 14）别的插件的分段 / TTS / 转图在默认优先级上下就改链，得在它们前面存）；
@@ -40,7 +40,7 @@
   （promise-05）_heard 里句尾的「我去睡了 / 先潜了 / 下线了 / 去吃饭了」（core/extract.strong_leave）马上按规则先记上（不调模型），
                                     入口闸门 / 等待钩子 / 发送前复查立刻按它算；后台照旧抽，抽回来确认 / 换成它给的 / 撤掉（失败、超时、名额不够 → 留着）
   （promise-C2）默认档被叫醒 = 临时醒 wake.soft_awake_min 分钟（core/hold.py 的 awake）：这期间照常；入口 / 等待钩子里真人找它就往后延（_stir）；
-                                    后台那一圈到点没人找 → 接着睡；管理员叫醒 / 面板「让它回来」/ 它又说要走 → 彻底结束
+                                    后台那一圈到点没人找 → 接着睡；管理员叫醒 / 面板「叫醒」/ 它又说要走 → 彻底结束
   （promise-C3）给兄弟插件的同步公开方法：away / fishkit_status（它这会儿在不在）、heard / fishkit_heard（报一句它替我们发出去的话）
 后台每 20 秒（modules/runner.py）：约束到点、临时醒着到点接着睡、承诺表到点去做。
 纯逻辑在 core/（不依赖 AstrBot，有单测），跟 AstrBot 打交道的在 modules/；鱼力max 共用的小工具在 fishkit.py（九份一模一样，不改）。
@@ -57,16 +57,24 @@
 （11-27 第 7 批）每隔多久 / 一共几次 / 到哪天为止（promise-04，tasks.min_interval_min / interval_night_skip，夜里按 hold 组的
   night_from ~ wake_hour）；QQ 风控整号暂停主动发送（promise-09，self.circuit = core/failure.Circuit，状态在存档 stats 里，
   tasks.risk_pause_min；硬睡档那句系统提示也停；面板 op risk_clear 两步确认手动解除）；被提醒的人不在群了 → 重复的停掉（promise-10）。
-（11-27 第 8 批）体检（统一做法三，promise-13 / 15）：「/说到做到 体检」+ 面板接口 doctor（GET）+ 开机日志，同一份结构 ——
-  规则全在 core/checkup.py（纯函数），让路表在 core/yields.py（纯数据），输入在这里收（_doctor_inputs）；只读：不调模型、不改设置。
+（11-27 第 8 批）体检（统一做法三，promise-13 / 15；v0.3.0 起照十.1 分四级）：「/说到做到 体检」+ 面板接口 doctor（GET）+ 开机日志，
+  同一份结构 —— 规则全在 core/checkup.py（纯函数），同类插件表在 core/yields.py（纯数据），输入在这里收（_doctor_inputs）；
+  只读：不调模型、不改设置。一句话状态、「/说到做到」第一行、聊天里那段、开机日志都用 fishkit 1.2.0 的 check_* 出（9 个插件一样）。
   谁能看：AstrBot 管理员哪里都能看（群里只给全局的 + 本群的）；群主 / 群管理员只在本群；别人回一句「体检只给…」。同一个群 30 秒一次，
-  结果缓存 60 秒，回话打码。initialize 和 on_platform_loaded（等一会儿再查，让 NapCat 连上来）之后各跑一次，只把错误 / 警告写日志。
+  结果缓存 60 秒，回话打码。initialize 和 on_platform_loaded（等一会儿再查，让 NapCat 连上来）之后各跑一次，只把要处理 / 建议写日志。
   「/说到做到」第一行加体检汇总（只给有权看体检的人）；本人多一行「最近没记上的：……（原因）」（只列他自己在这个对话里的）。
-（11-27 第 9 批）面板统一骨架（统一做法四，views/panel/index.html）：顶栏（版本 · AstrBot 版本 · 总开关 · 显示完整号码 · 几秒前更新）、
-  体检条、今天的数字、本插件的表（改时间 / 推迟 / 暂停 / 预览 / 没记上的原因 / 风控黄条 / 临时醒着）、体检页、花费页、哪里不对。
-  后端四个接口：state（便宜、默认打码、?full=1 给原值；带 version / astrbot / 今天 / 没记上的分类）、doctor（体检，缓存 60 秒）、
-  spend（花费页：每个用途一行，今天 / 7 天 / 30 天、按价格三项 basic.price_* 折算 —— 价格只用来折算）、action（op 白名单 PANEL_OPS，
-  多一个 end_awake：临时醒着的「让它回来」）。面板不改 AstrBot 和插件的配置，只写去哪改。
+（v0.3.0，统一做法十.2）面板用 9 个插件共用的外壳（views/panel/fishkit_panel.js）：顶栏、一句话状态 + 两三个数、体检明细、花了多少、
+  排查用、页脚都是外壳画的；index.html 只画「最有用的那一块」（接下来要提醒的 3 件 + 一行「AstrBot 自带的定时任务另有 N 件」）和
+  几个折叠块。后端接口不变：state（便宜、默认打码、?full=1 给原值；多一个 astrbot_cron：AstrBot「未来任务」页里有几件，走
+  context.cron_manager.list_jobs，读不到就是 None）、doctor（体检，缓存 60 秒；多 headline / peers / 每项的 faq）、spend（花了多少：
+  外壳读 brief / rows 的四列；价格只用来折算，写成「约 ¥x」）、action（op 白名单 PANEL_OPS）。
+（v0.3.0，统一做法十一）去哪改一律用 fishkit 1.3.0 的位置表（core/checkup.py 不 import fishkit：下面挂上 chk.WHERE）；体检每一项带 ref，
+  doctor 接口出去前 fishkit.check_attach 补上「去改」（go：白名单里的项面板就地改，别的给直达地址 + 点法；不进体检缓存）；
+  群里的「/说到做到 体检」多列 2 条提示（新手先做的在前）、最后一行写面板在哪。面板能改本插件白名单里的配置（CONF_PANEL：选模型、
+  体检指着的开关、上限这类数字；fishkit.ConfEdit：按 schema 校验、save_config 不重载插件、记审计）；不改 AstrBot 的设置、名单。
+  「这一阵」（到点自己恢复、带撤销）：面板设「这个群 / 所有群 / 私聊先别认答应的事 N 小时」（fishkit.Holds，存 promise.json 的
+  panel_holds 一节；只做收紧：跟「只在这些群管」谁更严听谁的）；重复的提醒「暂停到某个点」（存在那件事上：pause_until，后台那一圈到点恢复）。
+  撤销一律走 op unhold（id：Holds 的 / pause:编号 / snooze:编号）。
 """
 
 import asyncio
@@ -103,11 +111,11 @@ from .core.hold import KINDS, VERB, Holds
 from .core.scene import held_line, turn_block
 from .core.spend import NAMES as SPEND_NAMES
 from .core.spend import PURPOSES as SPEND_PURPOSES
-from .core.spend import Spend
+from .core.spend import Spend, count_text
 from .core.spend import page as spend_page_of
 from .core.store import Store
-from .core.table import LIVE, SNOOZE_MAX, Table, cron_daily, is_group, iso_epoch, ref_num
-from .core.when import first_weekday, parse_when
+from .core.table import LIVE, SNOOZE_MAX, Table, is_group, ref_num
+from .core.when import first_weekday, parse_when, repeat_text
 from .modules.bridge import Bridge
 from .modules.runner import PREVIEW_DAILY, SPEAK_POOL, Runner
 
@@ -118,8 +126,11 @@ release_angel = fk.release_angel
 
 PLUGIN_NAME = "astrbot_plugin_fatfish_promise"
 DISPLAY_NAME = "鱼力max · 说到做到"
+# 体检、README「常见问题」、日志、指令回复里的「去哪改」用 fishkit 1.3.0 的位置表（统一做法十一.1；core/checkup.py 不 import fishkit：这里挂上）
+chk.WHERE = lambda ref, schema=None, astrbot="": fk.where_text(ref, schema=schema, plugin=PLUGIN_NAME, name=DISPLAY_NAME, astrbot=astrbot)
+PANEL_AT = fk.panel_where(DISPLAY_NAME, plugin=PLUGIN_NAME)["text"]  # 「WebUI 左侧「扩展功能」→「说到做到面板」」
 # 版本号不带 v（日志、体检、面板自己加）；跟 metadata.yaml 的 version、CHANGELOG 第一节一样（契约检查、tests/test_files.py 对）
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 TAG = "[说到做到]"
 # （11-27 复查 15）入口闸门 / 等待钩子：max - 1 —— 排在认 AI（max）之后、AstrBot 自带「群聊上下文感知 / 主动回复」（max - 2）之前：
 # 自带的主动回复一 yield request_llm 就当场跑 agent 阶段（4.30 先截追加输入），入口得先判完、给要挡的这条设上 agent_stop_requested。
@@ -144,7 +155,7 @@ HEARD_KEY = "_fatfish_promise_heard"  # 这个事件里已经认过的字（发�
 # （promise-05）这一轮它自己的话里认出了「我去睡了」、马上记上的那条的编号：同一轮里它自己的话（工具发的、流式的、最终回复）发送前不拦
 INSTANT_KEY = "_fatfish_promise_instant"
 SIB_HEARD_GAP = 60  # 兄弟插件报的同一句（heard）：同一个对话这么多秒里只认一次
-FUTURE_KEY = "_fatfish_promise_future"  # 这一轮 future_task 定了什么（{at, hm, tz, action}，抽出到点的事时比时间）
+FUTURE_KEY = "_fatfish_promise_future"  # 这一轮 future_task 定成了哪几次（[{action}]；不空 = 这一轮交给 AstrBot）
 FUTURE_TOOL = "future_task"  # AstrBot 自带的定时任务工具（两版同名：4.29.4 core/tools/cron_tools.py | 4.30 astr_agent_runtime/tools/cron_tools.py）
 # AstrBot 自己唤醒的那一轮（定时任务到点、后台工具回来、子代理交结果、别的插件 run_turn）：它用 send_message_to_user 发的字
 # 不当成「答应了」（到点那句里的「提醒你开会」会被重复记成一件）。工具那条路整个不认；别的路（发完 / 流式）不是真人的只认约束（_heard）
@@ -168,10 +179,29 @@ SERVER_TZ = ("local", "server", "system", "服务器", "服务器时间", "跟�
 TZ_LEGACY_KEY = "tz_blank_server"  # 存档 stats 里：老用户升级时 basic.tz 是空的（以前 = 跟服务器）→ 照旧跟服务器，直到他填了值
 # 面板的写操作（统一做法四.6：op 白名单、参数校验、打码审计）。改一件事的那几个：正在发的不让动。
 # risk_clear（promise-09）：手动解除 QQ 风控的整号暂停（两步：先回「会解除哪几个、本来暂停到几点」，带 confirm 才解除）
-# end_awake（第 9 批，promise-C2）：临时醒着的那条「让它回来」（只认临时醒着的；end_hold 照旧两种都认）
-PANEL_OPS = ("cancel", "done", "end_hold", "end_awake", "edit", "snooze", "pause", "resume", "preview", "risk_clear", "test_clock")
+# end_awake（第 9 批，promise-C2）：临时醒着的那条「叫醒」（只认临时醒着的；end_hold 照旧两种都认）
+# （v0.3.0，统一做法十一）set_conf / conf_ack：面板改本插件白名单里的配置；hold / unhold：「这一阵」设 / 撤销
+PANEL_OPS = ("cancel", "done", "end_hold", "end_awake", "edit", "snooze", "pause", "resume", "preview", "risk_clear", "test_clock",
+             "set_conf", "conf_ack", "hold", "unhold")
 TASK_OPS = ("edit", "snooze", "pause", "resume", "preview")
 PANEL_BY = "面板"  # 审计里的「谁」：能登录面板的就是 AstrBot 管理员
+# （v0.3.0，统一做法十一.3）面板能就地改的配置（Mario 12-01：选模型、体检指着的单个开关、上限这类数字）：fishkit ConfEdit 按 schema 校验，
+# 改完 save_config()（两版都不重载插件）。不在这改：AstrBot 自己的设置、群号名单、时区（字符串，要能写 local / UTC+8）、不可逆的
+CONF_PANEL = {
+    "extract.provider_id": {}, "tasks.speak_provider_id": {},  # 选模型（体检「在用对话模型」「找不到」「像思考模型」指着它们）
+    "basic.enabled": {}, "tasks.enable": {},  # 体检「关着」那条指着的开关
+    "tasks.yield_to_future_task": {}, "hold.block_others_proactive": {},  # 体检建议指着的开关（关着会提醒两次 / 挡不住别的插件开口）
+    "extract.daily_max": {"min": 0, "max": 9999}, "extract.per_conv_hour": {"min": 0, "max": 999},  # 上限（跟 runner 里夹的范围一样）
+    "tasks.speak_daily_max": {"min": 0, "max": 9999},
+    "tasks.max_pending": {"min": 1, "max": 100}, "tasks.max_daily": {"min": 1, "max": 1000},  # 「已满」那条指着的两项（_table_conf 夹的范围）
+}
+# （v0.3.0，统一做法十一.4）「这一阵」：面板设的「先别认答应的事」（fishkit Holds，存 promise.json 的 panel_holds 一节；
+# promise.json 的 holds 一节是「说了去睡」的约束，名字别撞）。群键：「*」所有群、「p」私聊、单个群 masker.key("c", 对话)（存档里不放原号）
+HOLD_KINDS = {"noted": "先别认答应的事"}
+HOLD_SECTION = "panel_holds"
+PAUSE_DAYS = (1, 3, 7)  # 面板「暂停 N 天」的几档（重复的提醒；到点自己恢复）
+PAUSE_MAX_DAYS = 60  # 「暂停到…」最远几天
+LONG_LEFT = 48 * 3600  # 「这一阵」列表里还剩超过这么久的：写「还有 N 天」（外壳只会写「还有 N 小时」）
 WHEN_MAX = 40  # 面板改时间：时间说法最多几个字
 EDIT_FAR_DAYS = 400  # 面板改时间：最远改到几天以后（跟抽取认「时间太远了」一样）
 TRY_OPS = ("试", "预览", "try", "preview")  # 「/说到做到 试 <编号>」：私聊里给 AstrBot 管理员预览到点那句（不另外做「试发给我」）
@@ -180,9 +210,12 @@ CONFIRM_WORDS = ("确认", "确定", "confirm", "yes", "ok")
 DOCTOR_OPS = ("体检", "自检", "doctor", "check")
 DOCTOR_CACHE = 60  # 体检结果缓存几秒（指令、面板、「/说到做到」第一行共用一份）
 DOCTOR_GAP = 30  # 同一个群几秒内只回一次「/说到做到 体检」
+DOCTOR_PRIVATE_MAX = 20  # 私聊里（AstrBot 管理员，全部的项）最多列几条要处理 / 建议（群里 fishkit.CHECK_CHAT_MAX = 6）
 DOCTOR_DENY = "体检只给群主、群管理员和 AstrBot 管理员看。"
 # （11-27 复查 7）私聊里被拒（多半是部署的人自己：AstrBot 默认的管理员 ID 是 astrbot，不是 QQ 号）：补一句怎么才能看
-DOCTOR_HOWTO = "要看：把你的 QQ 号加进 AstrBot 配置 → 访问控制 →「管理员 ID」，或者直接看面板「体检」页（WebUI → 插件 → 鱼力max · 说到做到）。"
+# （v0.3.0）位置用 fishkit 的（WebUI 上真有的叫法）；不知道是哪版 AstrBot（模块载入时）：两版一样的就一句
+DOCTOR_HOWTO = (f"要看：把你的 QQ 号加进「管理员 ID」（{fk.where_text('astrbot:admins_id')}），"
+                f"或者直接看面板最上面那句话（{PANEL_AT}）。")
 DOCTOR_SESSIONS = 10  # 查会话开关时最多看几个会话（到点的事所在的）
 BOOT_DELAY = 20.0  # QQ 平台加载好以后等几秒再体检（NapCat 一般几秒就连上来）
 BOOT_FALLBACK = 90.0  # 开机时平台加载好的钩子一直不来（一个 QQ 平台都没配）：这么多秒以后自己再查一遍
@@ -195,6 +228,9 @@ PANEL_REJECTS = 20  # 「没记上的」列最近几条
 PRICE_MISS, PRICE_HIT, PRICE_OUT = 0.15, 0.003, 0.6
 PRICE_MAX = 1000.0  # 价格填得离谱（比这还大）就夹到这儿
 LIMIT_KEY = {"extract": "extract.daily_max", "speak": "tasks.speak_daily_max"}  # 花费页「上限去哪改」（预览每天固定 PREVIEW_DAILY 次，不进配置）
+# （v0.3.0，十.2）面板「AstrBot 未来任务页里还有 N 件」：读 AstrBot 进程里的公开接口 context.cron_manager.list_jobs()
+# （两版都有：4.29.4 core/star/context.py:178 | 4.30 :184；不读它的数据库文件），最多等几秒、结果留几秒
+CRON_WAIT, CRON_KEEP = 3.0, 30.0
 
 
 def conv_of(event):
@@ -312,8 +348,7 @@ def tool_ok(res):
 
 
 class FatfishPromise(Star):
-    """鱼力max · 说到做到。指令：/说到做到（看自己的）、/说到做到 取消 <编号>；
-    管理员（AstrBot 管理员；本群的群主 / 群管理员只管本群）：/说到做到 全部、/说到做到 叫醒"""
+    """鱼力max · 说到做到：机器人答应的事到点去做，说了去睡就真不冒泡。"""
 
     def __init__(self, context: Context, config: AstrBotConfig = None):
         super().__init__(context)
@@ -346,6 +381,11 @@ class FatfishPromise(Star):
                                warn=lambda m: logger.warning(f"{TAG} {m}"))
         self.table = Table(self.store.data["table"], self.tz, self._table_conf(), log, mask=self.masker)
         self.holds = Holds(self.store.data["holds"], self.tz, self._hold_conf(), log, mask=self.masker)
+        # （v0.3.0，统一做法十一.4）「这一阵」：面板设的「先别认答应的事」（fishkit Holds：到点懒失效，存的是绝对时间，重启照算）；
+        # 见过的群（选群下拉，重启不空；原号只在本插件的数据目录）。时长夹到 0.5～72 小时（fishkit 默认）
+        self.panel_holds = fk.Holds(self.store, section=HOLD_SECTION, kinds=HOLD_KINDS, clock=self._fk_clock, on_change=self._hold_log)
+        self.seen = fk.SeenGroups(self.store, self.masker, kind="c", show=self.masker.where)
+        self._conf = None  # fk.ConfEdit（面板改配置）：用的时候再建
         self.bridge = Bridge(self)
         self.runner = Runner(self)
         self._held_log = {}
@@ -361,6 +401,7 @@ class FatfishPromise(Star):
         self._boot_task = None
         self.boot_delay = BOOT_DELAY
         self._web_ok = False
+        self._cron, self._cron_at = None, -1e18  # AstrBot「未来任务」页里有几件（{n, off} / None = 读不到），上次读的时刻（monotonic）
         self._register_web()
 
     async def initialize(self):
@@ -368,7 +409,7 @@ class FatfishPromise(Star):
         self.runner.start()
         logger.info(
             f"{TAG} v{VERSION} 已启用" + ("" if self.on() else "（总开关关着）")
-            + f"：到点的事{'开' if self.tasks_on() else '关'} · 约束{'开' if self.holds.c['enable'] else '关'}"
+            + f"：到点的事{'开' if self.tasks_on() else '关'} · 说了去睡就真做到{'开' if self.holds.c['enable'] else '关'}"
             + f" · 时区 {self.tz_label}{TZ_FROM.get(self._tz_from, '')}"
             + (" · 测试模式（能拨钟）" if self.test else "")
         )
@@ -475,8 +516,13 @@ class FatfishPromise(Star):
         self.tz, self.tz_label, ok = make_tz(name)  # 空串 = 跟服务器（make_tz 取服务器现在的偏移）
         self._fk_clock.override = name or self._offset_name(self.tz)  # 账本、备份的「哪天」跟插件的时区走
         if not ok:
-            what = "AstrBot 配置里的时区" if src == "astrbot" else "时区"
-            logger.warning(f"{TAG} 认不出{what}「{name}」（Asia/Shanghai 以外的名字要装 tzdata；也可以写 UTC+8 这种）：先按北京时间算")
+            # （排查表 18）写清在哪改：AstrBot 的时区在「系统设置」（要 IANA 名）；本插件的「按哪个时区算时间」还能写 UTC+8；装 tzdata 在日志页
+            if src == "astrbot":
+                logger.warning(f"{TAG} 认不出 AstrBot 的时区「{name}」：先按北京时间算（Asia/Shanghai 以外的名字要先装 tzdata："
+                               f"{self._W('astrbot:pip')}；时区在 {self._W('astrbot:timezone')}）")
+            else:
+                logger.warning(f"{TAG} 认不出「按哪个时区算时间」里填的「{name}」：先按北京时间算（Asia/Shanghai 以外的名字要先装 tzdata："
+                               f"{self._W('astrbot:pip')}；也可以写 UTC+8 这种；在 {self._W('plugin:basic.tz')}）")
         for x in (getattr(self, "table", None), getattr(self, "holds", None)):
             if x is not None:
                 x.tz = self.tz
@@ -651,13 +697,13 @@ class FatfishPromise(Star):
         return tuple(out)
 
     def _spend_after(self):
-        """花费页每一行的「到上限以后：X 不做了，Y 照常」（统一做法四.5）。到点那句看「模型叫不通时发一句系统提示」开没开"""
-        speak = ("到上限以后：叫模型写到点那句不做了；到点照常发出去（改发一句系统提示）" if self.fallback_on()
-                 else "到上限以后：叫模型写到点那句不做了；「模型叫不通时发一句系统提示」关着，到点算没发出去（宽限内再试，过了宽限记成没做成）")
+        """花费页每一行的「到上限以后：X 不做了，Y 照常」（统一做法四.5）。提醒那句看「模型叫不通时发一句系统提示」开没开"""
+        speak = ("到上限以后：叫模型写那句话不做了；到点照常发出去（改发一句系统提示）" if self.fallback_on()
+                 else "到上限以后：叫模型写那句话不做了；「模型叫不通时发一句系统提示」关着，到点算没发出去（宽限内再试，过了宽限记成没做成）")
         return {
-            "extract": "到上限以后：认「它答应了什么」不做了（筛中的话不记，第二天恢复）；句尾的「我去睡了」马上算、已经记上的到点去做，照常",
+            "extract": "到上限以后：「认它答应了什么」不做了（筛中的话不记，第二天恢复）；句尾的「我去睡了」马上算、已经记上的到点去做，照常",
             "speak": speak + "；预览也算在这个上限里",
-            "preview": f"到上限以后：预览不做了（每天最多 {PREVIEW_DAILY} 次，也算进到点那句的上限）；真到点的那句照常",
+            "preview": f"到上限以后：预览不做了（每天最多 {PREVIEW_DAILY} 次，也算进提醒那句的上限）；真到点的那句照常",
         }
 
     async def _spend_models(self):
@@ -684,7 +730,7 @@ class FatfishPromise(Star):
         last = self.speak_last() or {}
         if last.get("model") and not str(self.c("tasks", "speak_provider_id", "") or "").strip():
             speak += f"；上次用的 {fk.scrub_digits(fk.clip(str(last.get('model')), 40))}"
-        return {"extract": one(ms.get("extract"), "留空 = 对话模型", "现在是"), "speak": speak, "preview": "跟到点那句一样"}
+        return {"extract": one(ms.get("extract"), "留空 = 对话模型", "现在是"), "speak": speak, "preview": "跟提醒那句一样"}
 
     async def spend_page(self, now=None):
         """面板「花费」页（统一做法四.5；core/spend.page 算）：每个用途一行 —— 用哪个模型、今天 次数 / 上限、今天 token（输入 / 命中缓存 / 输出）、
@@ -703,19 +749,51 @@ class FatfishPromise(Star):
             if row["id"] == "extract":
                 row["hourly_where"] = chk.pwhere(self._schema, "extract.per_conv_hour")
                 row["lowered"] = bool(self.runner._extract_daily()[1])  # 抽取模型留空、上限没改过 → 按更低的 100 算
-                row["lowered_text"] = f"抽取模型留空：没改过的上限按 {row.get('max')} 算" if row["lowered"] else ""
+                row["lowered_text"] = f"认它答应了什么的模型留空（用对话模型）：没改过的上限按 {row.get('max')} 算" if row["lowered"] else ""
             if row["id"] == "speak":
                 row["own"] = int((sv.get("speak") or {}).get("own") or 0)
                 # （11-27 复查）到点那句的模型留空（用这个对话正在用的模型）、上限没改过 → 也按更低的算
                 row["lowered"] = bool(self.runner._speak_daily()[1])
-                row["lowered_text"] = f"到点那句的模型留空：没改过的上限按 {row.get('max')} 算" if row["lowered"] else ""
+                row["lowered_text"] = f"提醒那句的模型留空（用这个对话的模型）：没改过的上限按 {row.get('max')} 算" if row["lowered"] else ""
         res.update(
             summary=str(sv.get("summary") or ""), preview_left=sv.get("preview_left"), preview_daily=PREVIEW_DAILY,
-            price_where=chk.pwhere(self._schema, "basic.price_miss"), tz=self.tz_label, now=now,
+            price_where="价格不在配置页显示了（默认按 DeepSeek，改过的照样生效）", tz=self.tz_label, now=now,
             # 说到做到不用 AstrBot 的决策模型（统一做法一.3：那一路拿不到 token 数）：三处都是普通的 llm_generate，token 都记得到
             decision="三处都不用 AstrBot 的决策模型：token 都记得到（拿不到用量的那几次按字数估，标着「含估算」）",
         )
+        self._spend_shell(res)
         return res
+
+    @staticmethod
+    def _spend_shell(res):
+        """（v0.3.0，十.2）面板外壳「花了多少（细账）」读的几样，加在 spend_page 的结果上（老字段都留着）：
+        brief {calls, cap, money, off}（状态块第二行最后那一项「额外调模型 n / 上限 次（约 ¥x）」）、每行 use / today_text / paused /
+        tokens_text / d7_text / after_cap、合计那一行 money（「约 ¥x」，填了价格、今天花了才有）、表下面的小字 notes。
+        钱：价格是美元，按 fishkit.USD_CNY 折成「¥」。预览也算在提醒那句的上限里，cap 不重复加"""
+        rows = list(res.get("rows") or [])
+        calls = sum(int(r.get("calls") or 0) for r in rows)
+        cap = sum(int(r.get("max") or 0) for r in rows if r.get("id") in ("extract", "speak") and r.get("on"))
+        usd = ((res.get("total") or {}).get("today") or {}).get("cost")
+        money = fk.money_cny(usd) if res.get("priced") and usd else ""
+        notes = []
+        for r in rows:
+            tk = r.get("today") or {}
+            r["use"] = str(r.get("name") or r.get("id") or "")
+            r["today_text"] = (f"{count_text(r.get('used'))} / {count_text(r.get('max'))}" if r.get("on") else "关（上限填了 0）")
+            r["paused"] = str(r.get("trip_text") or "")
+            r["tokens_text"] = count_text(tk.get("tok")) + ("（含估算）" if tk.get("est") else "")
+            r["d7_text"] = f"{count_text((r.get('d7') or {}).get('calls'))} 次"
+            r["after_cap"] = str(r.get("after") or "")
+            if r.get("lowered_text"):
+                notes.append(str(r["lowered_text"]))
+            if r.get("hourly_max"):
+                notes.append(f"{r['use']}：每个对话每小时最多 {r['hourly_max']} 次")
+        notes.append(f"预览提醒的那句话每天最多 {res.get('preview_daily') or PREVIEW_DAILY} 次，也算进「提醒时说的那句话」的上限里")
+        if res.get("priced"):
+            notes.append("钱按配置里的价格折算（美元 / 百万 token，按 1 美元 ≈ 7.2 元）；价格不在配置页显示了，改过的照样生效")
+        else:
+            notes.append("价格三项都是 0：只显示 token")
+        res.update(brief={"calls": calls, "cap": cap, "money": money, "off": False}, money=f"约 {money}" if money else "", notes=notes)
 
     # ───────── 这条消息的几样事实 ─────────
     def _admin(self, event):
@@ -887,8 +965,9 @@ class FatfishPromise(Star):
     # ───────── 钩子 ─────────
     @filter.event_message_type(filter.EventMessageType.ALL, priority=GATE_PRIORITY)
     async def on_msg(self, event: AstrMessageEvent):
-        """每条消息进来（入口闸门，统一做法一.5 追加输入）：4.30 在「要叫模型之前」那一步之前就把同一会话的唤醒消息并进正在跑的那一轮
-        （还会打断重说），只放在等待钩子里的闸门管不到 —— 比如「不理某人」「少说两句」期间他 @ 它。该挡的在这儿先挡（_entry）"""
+        """它说了去睡 / 少说以后，每条消息一进来先看该不该回。"""
+        # 入口闸门（统一做法一.5 追加输入）：4.30 在「要叫模型之前」那一步之前就把同一会话的唤醒消息并进正在跑的那一轮
+        # （还会打断重说），只放在等待钩子里的闸门管不到 —— 比如「不理某人」「少说两句」期间他 @ 它。该挡的在这儿先挡（_entry）
         try:
             self._entry(event)
         except Exception as e:
@@ -908,6 +987,7 @@ class FatfishPromise(Star):
         if not self.here(conv, scene):
             return
         now = self.now()
+        self._saw(event, conv, scene)  # （v0.3.0）面板「这一阵」的选群下拉：见过的群（重启不空）
         self._note_input(event)  # （复查 13）4.30：记下这条真人消息进来的时刻（发完时看这一轮有没有混进别人的话）
         self._stir(event, conv, now)
         if not self.holds.live(conv, now):
@@ -938,6 +1018,20 @@ class FatfishPromise(Star):
         rec = self.holds.would_block(conv, uid, False, now, ai=self.bridge.is_ai(uid))
         if rec:
             self._hold_default(event, self._gate_why(rec), origin)
+
+    def _saw(self, event, conv, scene):
+        """（v0.3.0，统一做法十一.4）群里来了真人的消息：记进「见过的群」（fishkit SeenGroups，最多 50 个；同一个群一小时内再见到不写盘）。
+        原号和群名只存在本插件的数据目录；面板只拿打码的编号和 ref。出错不影响别的"""
+        if scene != "group":
+            return
+        try:
+            if origin_of(event) not in PERSON:
+                return
+            grp = getattr(getattr(event, "message_obj", None), "group", None)
+            name = str(getattr(grp, "group_name", "") or "") if grp is not None else ""
+            self.seen.saw(conv, name, now=time.time())
+        except Exception as e:  # noqa: BLE001
+            logger.debug(fk.clip(f"{TAG} 记「见过的群」出错（不影响别的）：{e!r}", 200))
 
     # ───────── （11-27 复查 13）4.30 追加输入不看是谁发的：这一轮混进了别人的话 ─────────
     def _note_input(self, event):
@@ -986,8 +1080,9 @@ class FatfishPromise(Star):
 
     @filter.event_message_type(filter.EventMessageType.ALL, priority=TAIL_PRIORITY)
     async def on_msg_tail(self, event: AstrMessageEvent):
-        """每条消息最后（收尾）：入口挡下的这一轮替天使之心收口 —— 它在 -10 登记「处理中」，比入口晚；这一轮不会再走到「要叫模型之前」，
-        不在这儿收口它要等 300 秒超时，这期间这个群谁 @ 都不回。只收一次（收完它的 work_id 就清了）"""
+        """拦下的那一轮：装了天使之心时替它收尾，免得它卡住几分钟不回。"""
+        # 每条消息最后（收尾）：入口挡下的这一轮替天使之心收口 —— 它在 -10 登记「处理中」，比入口晚；这一轮不会再走到「要叫模型之前」，
+        # 不在这儿收口它要等 300 秒超时，这期间这个群谁 @ 都不回。只收一次（收完它的 work_id 就清了）
         try:
             g = fk.get_extra(event, GATE_KEY, None)
             if isinstance(g, dict) and g.get("entry") and not g.get("released"):
@@ -999,9 +1094,10 @@ class FatfishPromise(Star):
 
     @filter.on_waiting_llm_request(priority=GATE_PRIORITY)
     async def gate(self, event: AstrMessageEvent):
-        """要叫模型回这条之前：入口算过就照抄（要挡就先替天使之心收口再停）；没算过的 —— 插件 request_llm 那条路、AstrBot 自带的
-        主动回复（4.29.4 它在比入口更高优先级的 handler 里直接 request_llm，不看 call_llm）、别的插件的伪事件（只派发等待钩子）——
-        才在这儿算（叫醒也在这儿算）。（promise-C2）这个对话正临时醒着：真人找它 → 往后延（插件 request_llm 那条路只来这儿）"""
+        """叫模型之前再看一次：它说了去睡 / 少说时，这条该不该回、算不算叫醒它。"""
+        # 要叫模型回这条之前：入口算过就照抄（要挡就先替天使之心收口再停）；没算过的 —— 插件 request_llm 那条路、AstrBot 自带的
+        # 主动回复（4.29.4 它在比入口更高优先级的 handler 里直接 request_llm，不看 call_llm）、别的插件的伪事件（只派发等待钩子）——
+        # 才在这儿算（叫醒也在这儿算）。（promise-C2）这个对话正临时醒着：真人找它 → 往后延（插件 request_llm 那条路只来这儿）
         try:
             if not self.on():
                 return
@@ -1078,9 +1174,10 @@ class FatfishPromise(Star):
 
     @filter.on_llm_request(priority=REQ_PRIORITY)
     async def on_req(self, event: AstrMessageEvent, req: ProviderRequest):
-        """这一轮的临时状态（只给这一轮，不进聊天记录、不动系统提示）。
-        不是真人发起的那一轮（promise-01：别的插件替它主动开口、定时任务…发送人是编的 / System）：只给这个对话的事实（约束、刚回来），
-        不给「你答应他的 / 欠他的道歉」这类按人的（不然会对着一个编出来的「他」说）"""
+        """把它答应过的事、欠的道歉、刚睡醒这些事实告诉模型这一轮（不进聊天记录）。"""
+        # 这一轮的临时状态（只给这一轮，不进聊天记录、不动系统提示）。
+        # 不是真人发起的那一轮（promise-01：别的插件替它主动开口、定时任务…发送人是编的 / System）：只给这个对话的事实（约束、刚回来），
+        # 不给「你答应他的 / 欠他的道歉」这类按人的（不然会对着一个编出来的「他」说）
         try:
             if not self.on() or TextPart is None:
                 return
@@ -1132,12 +1229,13 @@ class FatfishPromise(Star):
 
     @filter.on_decorating_result(priority=SNAP_PRIORITY)
     async def on_deco_early(self, event: AstrMessageEvent):
-        """发出去之前（高优先级，复查 14）：先把它要说的整段字存下（发完那一步用）；它刚说了要走 → 还在路上的这条不发。
-        放在 max - 10：别的插件在默认优先级上下改链 —— 分段插件前几段自己 event.send 发走、链里只留最后一段（outputpro 15）或者第一段
-        （smart_segmentation 0）；TTS / 转图插件把 Plain 换成 Record / Image —— 到 -1000 那一步只剩一段或者一个字都没有了。
-        这儿清掉结果，后面那些插件也就什么都发不出去。「这条该不该发」跟入口 / 等待钩子同一个判断（promise-01）：真人的照旧
-        （指令的回复不管）；别的插件替它主动开口的，睡 / 离开 / 潜水 / 少说期间不发；定时任务 / 合成事件 / 兄弟插件的照发。
-        （复查 17）流式这一轮的收尾结果（STREAMING_FINISH）：字早就发出去了 —— 只存字，不当成「这条不发」（不清结果、不替天使之心收口）"""
+        """发出去之前先记下它要说的话；它刚说了要去睡，还在路上的那条就不发了。"""
+        # 发出去之前（高优先级，复查 14）：先把它要说的整段字存下（发完那一步用）；它刚说了要走 → 还在路上的这条不发。
+        # 放在 max - 10：别的插件在默认优先级上下改链 —— 分段插件前几段自己 event.send 发走、链里只留最后一段（outputpro 15）或者第一段
+        # （smart_segmentation 0）；TTS / 转图插件把 Plain 换成 Record / Image —— 到 -1000 那一步只剩一段或者一个字都没有了。
+        # 这儿清掉结果，后面那些插件也就什么都发不出去。「这条该不该发」跟入口 / 等待钩子同一个判断（promise-01）：真人的照旧
+        # （指令的回复不管）；别的插件替它主动开口的，睡 / 离开 / 潜水 / 少说期间不发；定时任务 / 合成事件 / 兄弟插件的照发。
+        # （复查 17）流式这一轮的收尾结果（STREAMING_FINISH）：字早就发出去了 —— 只存字，不当成「这条不发」（不清结果、不替天使之心收口）
         try:
             if not self.on():
                 return
@@ -1192,9 +1290,10 @@ class FatfishPromise(Star):
 
     @filter.on_decorating_result(priority=DECO_PRIORITY)
     async def on_deco(self, event: AstrMessageEvent):
-        """发出去之前（-1000，排在表情包插件加完图之后）：不发表情包 → 拿掉表情包图。
-        存字、「这条还发不发」在高优先级的 on_deco_early 里做过了（复查 14）—— 这儿不再存字（链可能已经被分段 / TTS 插件截短，
-        存了会把整段的盖掉）；那一步没来（比如只装了这一个钩子的老测试、别的入口）才在这儿补做"""
+        """它说了不发表情包时，发出去之前把表情包图拿掉。"""
+        # 发出去之前（-1000，排在表情包插件加完图之后）：不发表情包 → 拿掉表情包图。
+        # 存字、「这条还发不发」在高优先级的 on_deco_early 里做过了（复查 14）—— 这儿不再存字（链可能已经被分段 / TTS 插件截短，
+        # 存了会把整段的盖掉）；那一步没来（比如只装了这一个钩子的老测试、别的入口）才在这儿补做
         try:
             if not self.on():
                 return
@@ -1228,7 +1327,8 @@ class FatfishPromise(Star):
 
     @filter.after_message_sent(priority=SENT_PRIORITY)
     async def after_sent(self, event: AstrMessageEvent):
-        """它刚说出去的话：这一轮给它看过的状态算用过了；规则筛中了 → 后台抽它答应了什么（_heard）"""
+        """读它刚说出去的话，认出它答应了什么、说了要去睡没有。"""
+        # 这一轮给它看过的状态算用过了；规则筛中了 → 后台认它答应了什么（_heard）
         try:
             if not self.on():
                 return
@@ -1253,9 +1353,11 @@ class FatfishPromise(Star):
 
     @filter.on_llm_tool_respond(priority=TOOL_PRIORITY)
     async def on_tool(self, event: AstrMessageEvent, tool, tool_args, tool_result):
-        """模型调完一个工具（两版都有这个钩子，参数 event, tool, tool_args, tool_result）：
-        send_message_to_user 发到这个对话 → 它发出去的字也是它说出口的话，照样认（最终回复跟它一样时，发完那一步不来）；
-        future_task 定成了（create / edit、结果不以 error: 开头：工具出错时别白让路）→ 记在事件上，抽取时让路（promise-02）"""
+        """模型用工具直接发的话照样认；它用 AstrBot 的定时任务定了提醒，这一轮就交给 AstrBot。"""
+        # 模型调完一个工具（两版都有这个钩子，参数 event, tool, tool_args, tool_result）：
+        # send_message_to_user 发到这个对话 → 它发出去的字也是它说出口的话，照样认（最终回复跟它一样时，发完那一步不来）；
+        # future_task 定成了（create / edit、结果不以 error: 开头：工具出错时别白交出去）→ 记在事件上：
+        # （v0.3.0，Mario 定的）这一轮不记、也不调模型认（_heard / runner._turn_yield；开关 tasks.yield_to_future_task）
         try:
             if not self.on():
                 return
@@ -1273,8 +1375,9 @@ class FatfishPromise(Star):
 
     @filter.on_llm_response(priority=RESP_PRIORITY)
     async def on_resp(self, event: AstrMessageEvent, resp):
-        """模型回完（统一做法一.5 流式降级）：只在这一轮流式输出时用 —— 流式时发送前那一步拿不到全文、发完那一步可能不来，
-        就从模型原文里认（4.30 一轮里可能来好几次：按字去重）。不是流式 → 什么都不做，照旧等发完那一步。不替用户关流式"""
+        """开着流式输出时，从模型的原文里认它答应了什么。"""
+        # 模型回完（统一做法一.5 流式降级）：只在这一轮流式输出时用 —— 流式时发送前那一步拿不到全文、发完那一步可能不来，
+        # 就从模型原文里认（4.30 一轮里可能来好几次：按字去重）。不是流式 → 什么都不做，照旧等发完那一步。不替用户关流式
         try:
             if not self.on() or not fk.turn_streaming(self.context, event):
                 return
@@ -1374,6 +1477,11 @@ class FatfishPromise(Star):
         user = event.message_str or ""
         ai = person and self.bridge.is_ai(uid)
         tasks = self.tasks_on() and person and not mixed
+        # （v0.3.0，统一做法十一.4）面板「这一阵」设了这里先别认答应的事（比如群里在玩角色扮演）：这一轮只认它说自己要去睡 / 少说这类，
+        # 到点的事 / 没说时间的答应 / 取消 / 改 / 做完了都不认、也不为它们花钱去认；跟「只在这些群管」谁更严听谁的
+        noted = self._noted(conv, scene, now) if tasks else None
+        if noted:
+            tasks = False
         mine = self.table.mine(uid, conv, admin) if tasks else []
         # （promise-06）他在这个对话里挂着没说时间的答应：它说了「查到了 / 结果是」也筛（看是不是兑现了）
         has_prom = self.promise_on() and any(t.get("kind") == "promise" and str(t.get("who")) == uid for t in mine)
@@ -1402,13 +1510,24 @@ class FatfishPromise(Star):
             "src": src,
             "mine": [{k: t.get(k) for k in ("n", "kind", "due", "what", "repeat", "who", "every", "left", "until")} for t in mine[:12]],
             "future": self._future_list(event),  # 同一个列表：工具那条路后来记的，抽完 apply 时也看得到
-            # （promise-01）不是真人发起的那一轮 /（复查 13）混进了别人的话的那一轮：后台只认约束（runner.extract / apply）
-            "holds_only": not person or bool(mixed),
+            # （promise-01）不是真人发起的那一轮 /（复查 13）混进了别人的话的那一轮 /（v0.3.0）面板设了先别认答应的事：后台只认约束
+            "holds_only": not person or bool(mixed) or bool(noted),
             "mixed": int(mixed),
             "provisional": prov["id"] if prov else None,  # （promise-05）规则先记上的那条：抽回来确认 / 撤掉
         }
         if mixed and self.tasks_on() and not ai and prefilter(bot, user, False, tasks=True, holds=False)[0]:
             self.runner.skipped_mixed(x)  # 像是答应了到点的事 / 没说时间的事：这一轮不记（分不清答应谁的），记一条 skip
+        if noted and not ai and prefilter(bot, user, False, tasks=True, holds=False)[0]:
+            self.runner.skipped_noted(x, self._noted_why(conv, scene, now))  # 像是答应了：这段时间不记、也没去认，记一条 skip
+        # （v0.3.0，Mario 定的）模型这一轮用 AstrBot 自带的定时任务（future_task）定成了提醒、「这一轮就不记」开着（默认开）：
+        # 这一轮整个交给 AstrBot —— 不记到点的事 / 没说时间的答应，也不调模型认它答应了什么（句尾的「我去睡了」上面已经按规则先记上了，
+        # 不用模型）。同一轮里嘴上另外答应的第二件事会漏（升级须知写着）；关掉开关 = 不让：两边都记（跟 v0.2 里关掉一样）
+        if x["future"] and self.c("tasks", "yield_to_future_task", True):
+            if tasks and not ai and prefilter(bot, user, False, tasks=True, holds=False)[0]:
+                self.runner.skipped_future(x)
+            else:
+                logger.debug(f"{TAG} {self._where(conv)} 这一轮模型用 AstrBot 的定时任务定了提醒：交给 AstrBot，不去认")
+            return False
         if not hit:
             if ai and tasks and prefilter(bot, user, False, tasks=True, holds=False)[0]:
                 self.runner.skipped_ai(x)  # （promise-13）跟别人家的 AI 答应了到点的事：不去认（不花钱），记一条 skip
@@ -1482,7 +1601,8 @@ class FatfishPromise(Star):
         return lst
 
     def _tool_future(self, event, tool_args, tool_result):
-        """future_task 定成了（create / edit，结果不以 error: 开头）→ 把它定的时间记到事件上。不调模型、不改它的任务"""
+        """future_task 定成了（create / edit，结果不以 error: 开头）→ 在事件上记一笔：这一轮交给 AstrBot（v0.3.0，「这一轮就不记」开着时）。
+        不调模型、不改它的任务；不再算它定的是几点（以前只让时间对得上的那一件）"""
         args = tool_args if isinstance(tool_args, dict) else {}
         action = str(args.get("action") or "").strip().lower()
         if action not in ("create", "edit"):
@@ -1490,50 +1610,10 @@ class FatfishPromise(Star):
         conv, _ = conv_of(event)
         where = self._where(conv)
         if not tool_ok(tool_result):
-            logger.debug(f"{TAG} {where} future_task 没定成（结果是报错）：不让路")
+            logger.debug(f"{TAG} {where} future_task 没定成（结果是报错）：这一轮照常认")
             return
-        rec = self._future_rec(event, args, action)
-        if rec is None:
-            logger.debug(f"{TAG} {where} future_task 这次看不出定的时间：不让路")
-            return
-        self._future_list(event).append(rec)
-        logger.debug(f"{TAG} {where} 模型这一轮用 AstrBot 自带的定时任务定了一件（{action}）：抽出同一时间的到点的事就让路")
-
-    def _future_rec(self, event, args, action):
-        """future_task 这次定的时间 → {"at": 一次性的时间戳, "hm": 每天的 (时, 分), "tz", "action"}；什么都算不出来 → None。
-        跟 AstrBot 的读法一样：run_once 为真 = 一次性（看 run_at，cron 不管）；不然是重复的（看 cron_expression，run_at 不管）；
-        edit 没给 run_once 时（用任务原来的设定，插件看不到）两样都记。只认最简单的每天「分 时 * * *」"""
-        tz = self._astrbot_tz(event)
-        run_at = str(args.get("run_at") or "").strip()
-        cron = str(args.get("cron_expression") or "").strip()
-        if action == "create" or "run_once" in args:
-            once = bool(args.get("run_once", False))  # AstrBot 自己就是 bool(kwargs.get("run_once", False))
-            at = iso_epoch(run_at, tz) if once and run_at else None
-            hm = cron_daily(cron) if not once and cron else None
-        else:
-            at = iso_epoch(run_at, tz) if run_at else None
-            hm = cron_daily(cron) if cron else None
-        if at is None and hm is None:
-            return None
-        return {"at": at, "hm": hm, "tz": tz, "action": action}
-
-    def _astrbot_tz(self, event):
-        """AstrBot 排定时任务用的时区：future_task 读这个会话生效配置里的 timezone（两版 cron_tools.py 一样）；
-        没配 / 认不出 → 机器本地时区（None，AstrBot 自己也是这样）"""
-        name = ""
-        try:
-            name = str((self.context.get_config(umo=event.unified_msg_origin) or {}).get("timezone") or "").strip()
-        except Exception:
-            name = ""
-        if not name:
-            try:
-                name = str(fk.astrbot_tz_name(self.context) or "").strip()
-            except Exception:
-                name = ""
-        try:
-            return fk.resolve_tz(name, fallback="local").tz
-        except Exception:
-            return None
+        self._future_list(event).append({"action": action})
+        logger.debug(f"{TAG} {where} 模型这一轮用 AstrBot 自带的定时任务定了一件（{action}）：这一轮交给 AstrBot")
 
     # ───────── 给兄弟插件用的接口（promise-C3，统一做法一.6）─────────
     # 都是同步方法、不调模型、不抛异常（出错一律返回 None）：context.get_registered_star("astrbot_plugin_fatfish_promise").star_cls.方法(...)；
@@ -1628,8 +1708,9 @@ class FatfishPromise(Star):
     # ───────── 指令 ─────────
     @filter.command(CMD)
     async def cmd(self, event: AstrMessageEvent, op: str = "", arg: str = "", more: str = ""):
-        """看机器人答应你的事：/说到做到；取消：/说到做到 取消 <编号>；管理员（群主 / 群管只管本群）：/说到做到 全部 | 叫醒 | 体检；
-        AstrBot 管理员在私聊里：/说到做到 试 <编号>（预览到点那句，再发一次带「确认」才叫模型）"""
+        """看机器人答应你、还没做的事；取消一件发「/说到做到 取消 <编号>」，群主、群管理员还能看全部、叫醒、体检。"""
+        # 子指令：取消 <编号>；管理员（群主 / 群管只管本群）：全部 | 叫醒 | 体检；
+        # AstrBot 管理员在私聊里：试 <编号>（预览提醒那句，再发一次带「确认」才叫模型）
         try:
             op = str(op or "").strip()
             if op.lower() in TRY_OPS:
@@ -1666,9 +1747,14 @@ class FatfishPromise(Star):
         if not self.here(conv, scene):
             if not admin:
                 return conv, scene, admin, ""
-            return conv, scene, admin, "这里不归说到做到管（" + ("配置「只在这些群管」里没有这个群" if scene == "group" else "配置里「私聊里也管」关着") + "）。"
+            # （排查表 16 / 17）写清是哪一项、在哪（fishkit 的位置表）
+            if scene == "group":
+                return conv, scene, admin, f"这里不归说到做到管（「只在这些群管」里没有这个群；要管就加进去：{self._W('plugin:basic.groups')}）。"
+            return conv, scene, admin, f"这里不归说到做到管（「私聊里也管」关着：{self._W('plugin:basic.private')}）。"
         if not self.on():
-            return conv, scene, admin, "说到做到的总开关关着。"
+            # （排查表 14）写项名和在哪（这一项在高级项里：先打开那一组的「显示高级项」）
+            return conv, scene, admin, (f"说到做到关着（「开启 鱼力max · 说到做到」没开）：什么都不做。"
+                                        f"要打开请 AstrBot 管理员在 WebUI 里改：{self._W('plugin:basic.enabled')}。")
         return conv, scene, admin, None
 
     def cmd_text(self, event, op, arg, head=""):
@@ -1699,6 +1785,11 @@ class FatfishPromise(Star):
         if ev:
             self.add_event("cmd", ev, now)
             self.save(force=True)
+        if not op and text:
+            # （v0.3.0，统一做法十一.6）看状态的那一页：第一行（体检汇总）下面写现在这里的临时设置（面板「这一阵」设的）
+            why = self._noted_why(conv, scene, now)
+            if why:
+                text = f"临时：{why}，这段时间它答应的不记（到点自己恢复）\n{text}"
         if head and not op and text:
             text = f"{head}\n{text}"
         return text
@@ -1728,11 +1819,11 @@ class FatfishPromise(Star):
         if early is not None:
             return early
         if not admin:
-            return "预览到点那句只给 AstrBot 管理员（私聊里发）。"
+            return "预览提醒时说的那句话只给 AstrBot 管理员（私聊里发）。"
         if scene == "group":
-            return f"预览到点那句请私聊我发：/{CMD} 试 <编号>（结果只回在私聊里）。"
+            return f"预览提醒时说的那句话请私聊我发：/{CMD} 试 <编号>（结果只回在私聊里）。"
         if not self.tasks_on():
-            return "到点的事关着（配置「开启到点的事」）：没有要预览的。"
+            return f"到点的事关着（「开启到点的事」：{self._W('plugin:tasks.enable')}）：没有要预览的。"
         n = ref_num(arg)
         t = self.table.find(n) if n is not None else None
         if t is None or t.get("kind", "task") != "task" or t.get("status") not in LIVE:
@@ -1741,13 +1832,13 @@ class FatfishPromise(Star):
         if str(more or "").strip().lower() not in CONFIRM_WORDS:
             left = self.runner.preview_left(now)
             if not left:
-                return f"今天预览的次数用完了（每天最多 {PREVIEW_DAILY} 次，也算进到点那句的每日上限），明天再试。"
-            return (f"预览 #{t['n']}：要叫一次模型写到点那句（不发、不改、不记；今天还能预览 {left} 次）。"
+                return f"今天预览的次数用完了（每天最多 {PREVIEW_DAILY} 次，也算进提醒那句的每日上限），明天再试。"
+            return (f"预览 #{t['n']}：要叫一次模型写提醒时说的那句话（不发、不改、不记；今天还能预览 {left} 次）。"
                     f"确认请发：/{CMD} 试 {t['n']} 确认")
         res = await self.runner.preview(t)
         if res.get("busy"):
             return f"#{t['n']} {res.get('why')}。"
-        self._audit("preview", t, "预览了到点那句（不发）" + ("" if res.get("ok") else f"：没写（{res.get('why')}）"), self.now(),
+        self._audit("preview", t, "预览了提醒那句（不发）" + ("" if res.get("ok") else f"：没写（{res.get('why')}）"), self.now(),
                     by=f"管理员「{self._who(event)}」在私聊里用指令")
         self.save()
         return cmdtext.preview_text(res, t, self.now(), self.tz, self.masker, left=self.runner.preview_left(self.now()))
@@ -1796,7 +1887,11 @@ class FatfishPromise(Star):
         extra = []
         if scene == "group" and not managed:
             extra.append(chk.here_item(self._where(conv), "配置「只在这些群管」里没有这个群", self._schema))
-        return fk.scrub_digits(chk.to_chat(res, scope=scope, group=scene == "group", extra=extra))
+        # 十.1 的聊天格式（fishkit.check_chat）：要处理 / 建议照列（群里最多 6 条、私聊里 AstrBot 管理员看 20 条）；
+        # （v0.3.0，十一.2）再列最要紧的 2 条提示（「新手先做」的在前），最后一行写面板在哪、要改请 AstrBot 管理员在 WebUI 里改
+        items = chk.visible(res, scope, extra)
+        return fk.scrub_digits(fk.check_chat(dict(res, items=items), limit=fk.CHECK_CHAT_MAX if scene == "group" else DOCTOR_PRIVATE_MAX,
+                                             panel=self._web_ok, tips=2, panel_at=PANEL_AT))
 
     async def _doctor_head(self, event):
         """「/说到做到」第一行的体检汇总：只给有权看体检的人（AstrBot 管理员、本群的群主 / 群管理员）；普通人看自己的事时不加，免得打扰。
@@ -1808,7 +1903,8 @@ class FatfishPromise(Star):
             ok, scope = self._doctor_scope(event, conv, scene)
             if not ok:
                 return ""
-            return chk.head_line(await self.doctor(), scope)
+            items = chk.visible(await self.doctor(), scope)
+            return fk.check_status_line(fk.check_counts(items), f"/{CMD} 体检")
         except Exception as e:  # noqa: BLE001
             logger.debug(fk.clip(f"{TAG} 体检汇总出错（这一行不加）：{e!r}", 200))
             return ""
@@ -1823,21 +1919,14 @@ class FatfishPromise(Star):
         return res
 
     def _doctor_brief(self):
-        """面板的体检条用：上次体检的汇总和时间、排在最前面的几条问题（标题，打过码）；还没查过 → None（不在这儿重查，明细走 doctor 接口）。
-        （第 9 批 promise-15）thinking：抽取在用思考模型（填的像思考模型，或者留空、对话模型像思考模型）→ 面板顶上一条黄条；
-        extract：体检「抽取模型」那一项（黄条写现在用的哪个、去哪改）"""
+        """state 里顺带的上次体检汇总：{error, warn, info, ok, skip, at, headline}（面板外壳的状态块读 doctor 接口；这份给别的地方看）；
+        还没查过 → None（不在这儿重查）"""
         r = self._doc
         if not isinstance(r, dict):
             return None
         items = [x for x in r.get("items") or [] if isinstance(x, dict)]
-        probs = [x for x in items if x.get("status") == "error"] + [x for x in items if x.get("status") == "warn"]
-        ex = next((x for x in items if x.get("id") == "model.extract"), None)
-        return {
-            "summary": dict(r.get("summary") or {}), "at": r.get("at"),
-            "top": [{k: str(x.get(k) or "") for k in ("id", "status", "title")} for x in probs[:3]],
-            "thinking": bool(ex and ex.get("status") == "warn" and "思考" in str(ex.get("title") or "")),
-            "extract": {k: str(ex.get(k) or "") for k in ("status", "title", "now", "why", "fix", "where")} if ex else None,
-        }
+        c = fk.check_counts(items)
+        return dict(c, at=r.get("at"), headline=fk.scrub_digits(fk.check_headline(c, items)))
 
     @staticmethod
     def _load_schema():
@@ -1986,7 +2075,7 @@ class FatfishPromise(Star):
             return None
 
     def _doctor_yields(self):
-        """让路表里别人家的插件：装了并启用的（fishkit.find_installed，按 needles）→ [{id, names}]"""
+        """同类插件表里别人家的插件：装了并启用的（fishkit.find_installed，按 needles）→ [{id, names}]"""
         out = []
         for e in yd.plugins():
             try:
@@ -2055,6 +2144,8 @@ class FatfishPromise(Star):
                                       for e in (self.store.data.get("events") or [])
                                       if isinstance(e, dict) and e.get("kind") in REJECT_KINDS][-20:], [])
         inp["tasks"] = safe(lambda: self._doctor_tasks(now))
+        # （v0.3.0，十一.4）「这一阵」的临时设置：有就出一条提示（全新安装没有）
+        inp["temp"] = safe(lambda: {"n": self._temp_view(now)["n"], "text": self._temp_text(now)})
         inp["send_fail"] = safe(lambda: self.circuit.fails(1, now), {})
         inp["risk"] = safe(lambda: self.circuit.view(now), [])
         inp["speak_last"] = safe(self.speak_last)
@@ -2064,28 +2155,30 @@ class FatfishPromise(Star):
             inp["sessions"] = None
         return inp
 
-    def _log_doctor(self, res):
-        """开机那几遍：只把错误 / 警告写进日志（一条一行，错误打警告级）+ 一行汇总；上一遍已经写过的同一条不再写（开机跟平台加载后两遍）"""
+    def _log_doctor(self, res, why="开机"):
+        """开机那几遍：只把要处理 / 建议写进日志（一条一行，按警告级；提示不写成警告）+ 一行汇总（fishkit.check_log）；
+        上一遍已经写过的同一条不再写（开机跟平台加载后两遍）"""
+        lines = fk.check_log(res, cmd=f"/{CMD} 体检", why=why)
         seen = set()
-        for level, key, text in chk.to_log(res):
-            if key is not None:
-                seen.add(key)
-                if key in self._doc_logged:
-                    continue
-            (logger.warning if level == "error" else logger.info)(fk.clip(f"{TAG} {fk.scrub_digits(text)}", 600))
+        for text in lines[:-1]:
+            seen.add(text)
+            if text not in self._doc_logged:
+                logger.warning(fk.clip(f"{TAG} {text}", 600))
+        if lines:
+            logger.info(fk.clip(f"{TAG} {lines[-1]}", 600))
         self._doc_logged = seen
 
-    async def _boot_check(self):
+    async def _boot_check(self, why="开机"):
         """跑一遍体检（重新查），只把问题写日志；整个兜着（体检出错不影响插件）"""
         try:
-            self._log_doctor(await self.doctor(force=True))
+            self._log_doctor(await self.doctor(force=True), why)
         except Exception as e:  # noqa: BLE001
             logger.warning(fk.clip(f"{TAG} 体检出错（不影响使用）：{e!r}", 300))
 
     async def _boot_check_later(self, delay):
         await asyncio.sleep(max(0.0, float(delay)))
         self._caps = None  # 平台、模型都加载好了：能力再探一次
-        await self._boot_check()
+        await self._boot_check("平台加载完")
 
     def _schedule_boot_check(self, delay):
         """过 delay 秒再体检一遍（后台跑；排着的那一次没跑就换成这一次 —— 连着来好几次只跑最后那一次）"""
@@ -2095,8 +2188,9 @@ class FatfishPromise(Star):
 
     @filter.on_platform_loaded()
     async def on_platform_loaded(self):
-        """（第 8 批）平台加载好了（AstrBot 启动时平台比插件晚加载，每个配了的平台来一次）：等 boot_delay 秒（让 NapCat 连上来）
-        再体检一遍，只把错误 / 警告写日志（跟开机那一遍重复的不再写）。只读"""
+        """QQ 平台加载好以后再做一次体检，只把要处理的事写进日志。"""
+        # （第 8 批）平台加载好了（AstrBot 启动时平台比插件晚加载，每个配了的平台来一次）：等 boot_delay 秒（让 NapCat 连上来）
+        # 再体检一遍，只把要处理 / 建议写日志（跟开机那一遍重复的不再写）。只读
         try:
             self._schedule_boot_check(self.boot_delay)
         except Exception as e:  # noqa: BLE001
@@ -2113,7 +2207,8 @@ class FatfishPromise(Star):
             return
         self.context.register_web_api(f"/{PLUGIN_NAME}/state", self.web_state, ["GET"], "说到做到：状态")
         self.context.register_web_api(f"/{PLUGIN_NAME}/action", self.web_action, ["POST"],
-                                      "说到做到：取消 / 标做完 / 结束约束 / 改时间 / 推迟 / 暂停 / 恢复 / 预览到点那句 / 解除风控暂停")
+                                      "说到做到：取消 / 标做完 / 叫醒 / 改时间 / 推迟 / 暂停 / 恢复 / 预览提醒那句 / 解除风控暂停 / "
+                                      "改白名单里的配置 / 这一阵（设、撤销）")
         # （第 8 批）体检（只读；?refresh=1 =「重新检查」）：页面第 9 批画
         self.context.register_web_api(f"/{PLUGIN_NAME}/doctor", self.web_doctor, ["GET"], "说到做到：体检（只读）")
         # （第 9 批）花费页（只读、只有数）
@@ -2130,6 +2225,127 @@ class FatfishPromise(Star):
                 v = ""
             self._astr_ver = v
         return v
+
+    # ───────── 去哪改、面板改配置、「这一阵」（v0.3.0，统一做法十一）─────────
+    def _W(self, ref):
+        """ref → 这一版 AstrBot 上去哪改那一句（日志、指令回复、面板用；fishkit 1.3.0 的位置表，WebUI 上真有的叫法）。出错 → ''"""
+        try:
+            schema = getattr(self, "_schema", None)
+            if schema is None:
+                schema = self._load_schema()
+            return fk.where_text(ref, schema=schema, plugin=PLUGIN_NAME, name=DISPLAY_NAME, astrbot=self._astrbot_version())
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _confedit(self):
+        """面板改本插件配置（fishkit ConfEdit：只认 CONF_PANEL 里的键，按 schema 校验，save_config 不重载插件，记下面板改过的 ——
+        被开着的配置弹窗盖回去时 overridden() 列出来，面板顶上挂一条）"""
+        if self._conf is None:
+            self._conf = fk.ConfEdit(self.config, self._schema, CONF_PANEL, store=self.store, context=self.context,
+                                     on_change=self._conf_log)
+        return self._conf
+
+    def _conf_log(self, r):
+        """面板改了配置：记一笔打码的审计（「最近发生的」+ 一行日志）、体检缓存作废（下次读就是新的）、表 / 约束的配置马上换成新的"""
+        self._doc, self._doc_at = None, -1e18
+        text = fk.scrub_digits(f"面板里改了配置「{r.get('label')}」：{r.get('old_text')} → {r.get('new_text')}（save_config，不用重载插件）")
+        self.add_event("conf", text, self.now(), audit=True, op="set_conf")
+        logger.info(f"{TAG} {text}")
+        try:
+            self.reload_conf()
+        except Exception as e:  # noqa: BLE001  后台那一圈还会再读一次
+            logger.debug(fk.clip(f"{TAG} 改完配置马上重读出错（下一圈再读）：{e!r}", 200))
+        self.save(force=True)
+
+    def _hold_log(self, event, h):
+        """「这一阵」设 / 撤销 / 到点恢复：记一笔「最近发生的」+ 一行日志（只有「所有群 / 私聊 / 群#xxxx」，没有原号）"""
+        where, what, till = str(h.get("where") or ""), str(h.get("what") or ""), str(h.get("until_text") or "")
+        ww = (where + " " + what) if where[-1:].isascii() else (where + what)
+        if event == "add":
+            text = f"面板设了「{ww}」，到 {till} 自己恢复（面板「这一阵」里能撤销）"
+        elif event == "undo":
+            text = f"面板撤销了「{ww}」（原来到 {till}）"
+        else:
+            text = f"面板设的「{ww}」到点了，恢复（原来到 {till}）"
+        try:
+            self.add_event("panel_hold", text, self.now(), audit=True, op="unhold" if event == "undo" else "hold")
+            logger.info(fk.clip(f"{TAG} {fk.scrub_digits(text)}", 300))
+        except Exception as e:  # noqa: BLE001  记日志出错不影响设 / 撤
+            logger.debug(fk.clip(f"{TAG} 「这一阵」记日志出错：{e!r}", 200))
+
+    def _gkey(self, conv, scene):
+        """「这一阵」的群键：私聊 → 「p」；群 → masker.key("c", 对话)（12 个字母，存档里不放原号；跟选群下拉的 ref 是同一个写法）"""
+        return self.masker.key("c", conv) if scene == "group" else "p"
+
+    def _noted(self, conv, scene, now=None):
+        """面板「这一阵」设了这里先别认答应的事 → 那一条（fishkit Holds 一行的写法）/ None。群：这个群的或者「所有群」那条；私聊：「私聊」那条"""
+        now = self.now() if now is None else now
+        try:
+            if scene == "group":
+                return self.panel_holds.active("noted", self._gkey(conv, scene), now=now)
+            return self.panel_holds.active("noted", "p", star=False, now=now)
+        except Exception:  # noqa: BLE001  读不了：当没有（照常认）
+            return None
+
+    def _noted_why(self, conv, scene, now=None):
+        """拦下时的那句原因：「面板设了所有群先别认答应的事（到 21:00）」；没有 → ''"""
+        now = self.now() if now is None else now
+        try:
+            if scene == "group":
+                return self.panel_holds.why("noted", self._gkey(conv, scene), now=now)
+            return self.panel_holds.why("noted", "p", star=False, now=now)
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _until_row(self, ts, now):
+        """「这一阵」列表里的到几点：{until_text, until, left}（外壳 P.until 画「到 21:00（还有 1 小时 5 分）」；
+        还剩两天以上的外壳只会写「还有 150 小时」→ 这里写好「（还有 6 天）」，until / left 不给）"""
+        ts = float(ts)
+        txt = fk.until_text(ts, now, self._fk_clock)
+        left = max(0, int(ts - now))
+        if left > LONG_LEFT:
+            return {"until_text": f"{txt}（还有 {round(left / 86400)} 天）", "until": 0, "left": None, "until_ts": int(ts)}
+        return {"until_text": txt, "until": int(ts), "left": left, "until_ts": int(ts)}
+
+    def _temp_view(self, now, full=False):
+        """「这一阵」列表（面板「现在临时生效的」，按到点先后）：面板设的「先别认答应的事」（fishkit Holds 一行的写法）+
+        暂停到某个点的重复提醒（存在那件事上）。每行 {id, kind, what, where, until_text, until, left, by, undo}；撤销一律 op unhold"""
+        rows = []
+        for r in self.panel_holds.view(now)["rows"]:
+            rows.append(dict(r, **self._until_row(r["until"], now)))
+        m = self.masker
+        for t in self.table.paused_until():
+            nm = pv.names_of(t.get("who_name"))
+            what = str(t.get("what") or "") if full else pv.hide(t.get("what"), 20, m, nm)
+            rt = repeat_text(t)
+            rows.append(dict(self._until_row(t["pause_until"], now), id=f"pause:{t['n']}", kind="pause", where=f"#{t['n']}",
+                             what=f"暂停「{what}」" + (f"（{rt}）" if rt else ""), show=f"#{t['n']}", gk="",
+                             by=str(t.get("paused_by") or PANEL_BY) if str(t.get("paused_by") or "") in pv.LABELS else "管理员",
+                             at=int(float(t.get("paused_at") or now)), undo={"op": "unhold", "id": f"pause:{t['n']}"}))
+        rows.sort(key=lambda r: (r.get("until_ts") or 0, str(r.get("id"))))
+        return {"rows": rows, "n": len(rows)}
+
+    def _temp_text(self, now):
+        """/说到做到、体检那一条用的一句：「临时 2 条：所有群先别认答应的事（到 21:00）；#3 暂停到 12-08 08:00」；没有 → ''"""
+        bits = []
+        for r in self.panel_holds.view(now)["rows"]:
+            w, x = str(r.get("where") or ""), str(r.get("what") or "")
+            bits.append(((w + " " + x) if w[-1:].isascii() else (w + x)) + f"（到 {r.get('until_text')}）")
+        for t in self.table.paused_until():
+            bits.append(f"#{t['n']} 暂停到 {fk.until_text(float(t['pause_until']), now, self._fk_clock)}")
+        if not bits:
+            return ""
+        return f"临时 {len(bits)} 条：" + "；".join(bits[:3]) + ("……" if len(bits) > 3 else "")
+
+    def _models(self):
+        """选模型下拉（体检「去改」画模型下拉时用）：AstrBot 现有的模型（fishkit model_choices，标着能看图 / 能用工具 / 对话模型）；
+        两个选模型的项（认它答应了什么、提醒那句）现在填的找不到的，各标一条「现在找不到」"""
+        a = str(self.c("extract", "provider_id", "") or "").strip()
+        b = str(self.c("tasks", "speak_provider_id", "") or "").strip()
+        out = list(fk.model_choices(self.context, value=a))
+        if b and b not in {x.get("id") for x in out}:
+            out.append({"id": b, "model": "", "image": None, "tools": None, "chat": False, "missing": True})
+        return out
 
     def _today_view(self, now, counts, hs, events):
         """面板「今天」那几张卡片要的数（抽取 / 到点那句的次数在 spend 里）：接下来要做的、正在生效的约束、临时醒着、今天做了、
@@ -2160,7 +2376,7 @@ class FatfishPromise(Star):
             kind, cat = str(x.get("kind") or ""), str(x.get("cat") or "")
             recent.append({"t": x.get("t"), "kind": kind, "cat": cat, "cls": chk.reject_class(kind, cat), "label": chk.reason_label(kind, cat),
                            "text": str(x.get("text") or ""), "say": str(x.get("say") or "")})
-        return {"recent": recent, "classes": chk.reject_rows(evs, now, self.tz, self._schema)}
+        return {"recent": recent, "classes": chk.reject_rows(evs, now, self.tz, self._schema, self._astrbot_version())}
 
     def snapshot(self, full=False):
         """面板的总览。默认打码（统一做法四.4）：对话 → 群# / 私聊（人#）编号、号码 → 人#、名字只留第一个字、原话截 60 字，
@@ -2172,6 +2388,8 @@ class FatfishPromise(Star):
         tb = self.table.snapshot(now)
         for k in ("pending", "promises", "paused", "past"):
             tb[k] = [pv.panel_task(x, m, full) for x in tb[k]]
+        for x in tb["paused"]:  # （v0.3.0）暂停到某个点的：到几点自己恢复（按插件的时区写好）
+            x["pause_until_text"] = self._hm(x.get("pause_until"), now) if x.get("pause_until") else ""
         tb["notes"] = [pv.panel_note(x, m, full) for x in tb["notes"]]
         hs = self.holds.snapshot(now)
         hs = {"live": [pv.panel_hold(r, m, full) for r in hs["live"]], "hist": [pv.panel_hold(b, m, full) for b in hs["hist"]],
@@ -2206,9 +2424,19 @@ class FatfishPromise(Star):
             "send_fail": self.circuit.fails(1, now),
             # （第 8 批）上次体检的汇总（面板体检条用；不在这儿重查，明细走 doctor 接口）
             "doctor": self._doctor_brief(),
-            # （第 9 批）「今天」卡片、没记上的（promise-13）
+            # （第 9 批）「今天」那几个数、没记上的（promise-13）
             "today": self._today_view(now, tb.get("counts") or {}, hs, events),
             "rejects": self._panel_rejects(now, full, events),
+            # （v0.3.0，十.7）AstrBot「未来任务」页里有几件（web_state 读的，留 30 秒）：{n, off} / None = 读不到（面板不显示那一行）
+            "astrbot_cron": dict(self._cron) if isinstance(self._cron, dict) else None,
+            # （v0.3.0，统一做法十一）外壳读的：at（服务器的秒，算「还剩多久」）、temp（「这一阵」现在临时生效的：先别认答应的事 +
+            # 暂停到某个点的重复提醒；promise 的 holds 键是「说了去睡」那一套，名字别撞）、seen（选群下拉：见过的群，打码 + ref）、
+            # conf_overridden（面板改过、又被开着的配置弹窗盖回去的：顶上挂一条「再改一次 / 知道了」）
+            "at": int(now),
+            "temp": self._temp_view(now, full),
+            "seen": self.seen.view(full=full),
+            "conf_overridden": self._confedit().overridden(),
+            "pause_days": list(PAUSE_DAYS),
         }
 
     def speak_last(self):
@@ -2241,23 +2469,50 @@ class FatfishPromise(Star):
             logger.info(f"{TAG} 面板打开了完整号码显示")
         self._full_on = bool(full)
 
+    async def _refresh_cron(self):
+        """（v0.3.0，十.7）AstrBot「未来任务」页里还有几件：context.cron_manager.list_jobs()（AstrBot 进程里的公开接口，两版都有；
+        「未来任务」页列的就是它）→ self._cron = {"n": 开着的件数, "off": 停用的件数}；读不到 / 出错 / 超时 → None（面板就不显示那一行）。
+        只读、不碰它的数据库文件；结果留 CRON_KEEP 秒（面板每十几秒轮询一次，不每次都查）"""
+        now = time.monotonic()
+        if now - self._cron_at < CRON_KEEP:
+            return self._cron
+        self._cron_at = now
+        fn = getattr(getattr(self.context, "cron_manager", None), "list_jobs", None)
+        if not callable(fn):
+            self._cron = None
+            return None
+        try:
+            jobs = list(await asyncio.wait_for(fn(), CRON_WAIT) or [])
+            on = sum(1 for j in jobs if getattr(j, "enabled", True) is not False)
+            self._cron = {"n": on, "off": len(jobs) - on}
+        except Exception as e:  # noqa: BLE001  读不到就不显示（不影响别的）
+            logger.debug(fk.clip(f"{TAG} 读 AstrBot 的未来任务没读成（面板不显示那一行）：{e!r}", 200))
+            self._cron = None
+        return self._cron
+
     async def web_state(self):
         try:
             full = self._full_param()
             self._note_full(full)
+            await self._refresh_cron()
             return {"status": "ok", "data": self.snapshot(full)}
         except Exception as e:
             logger.warning(fk.clip(f"{TAG} 面板读状态出错：{e!r}", 300))
             return {"status": "error", "message": "读状态出错（日志里有原因）"}
 
     async def web_doctor(self):
-        """面板「体检」页（统一做法四.2 的 doctor）：体检结构（缓存 60 秒；?refresh=1 =「重新检查」）+「哪里不对」表（faq）+ 让路表（yields）。
-        只读、一律打码（没有 full：体检里本来就只有编号）；能登录面板的就是 AstrBot 管理员 → 全部 scope"""
+        """面板状态块和「体检明细」（统一做法四.2 的 doctor；十.2）：体检结构（缓存 60 秒；?refresh=1 =「重新检查」）+
+        headline（一句话状态，fishkit.check_headline：跟「/说到做到」第一行同一句）+ peers（认得 / 装了的同类插件）；
+        要处理 / 建议的项带 faq（README「常见问题」里对应那一条）。只读、一律打码；能登录面板的就是 AstrBot 管理员 → 全部 scope"""
         try:
             res = await self.doctor(force=self._full_param(name="refresh"))
             data = dict(res)
-            data["faq"] = chk.faq_rows(self._schema)
-            data["yields"] = yd.rows()
+            items = list(res.get("items") or [])
+            data["headline"] = fk.scrub_digits(fk.check_headline(fk.check_counts(items), items))
+            # （v0.3.0，十一.2）每一项的「去改」从 ref 推：白名单里的项面板就地画控件（选模型的带 models），别的给直达地址 + 点法；
+            # go 里有现在的值：每次现算，不进体检缓存
+            data = fk.check_attach(data, schema=self._schema, plugin=PLUGIN_NAME, name=DISPLAY_NAME, astrbot=self._astrbot_version(),
+                                   conf=self._confedit(), models=self._models())
             return {"status": "ok", "data": data}
         except Exception as e:
             logger.warning(fk.clip(f"{TAG} 面板体检出错：{e!r}", 300))
@@ -2274,23 +2529,29 @@ class FatfishPromise(Star):
     async def web_action(self):
         """面板的写操作（统一做法四.6）：op 只认 PANEL_OPS 里的，参数逐个校验，每次动了一件都记一条打码的审计。
           cancel / done（n）：取消（暂停着的也能取消）/ 标做完；end_hold（id）：结束一条约束（正在生效的、临时醒着的都认）；
-          end_awake（id）：（第 9 批）临时醒着的那条「让它回来」—— 彻底结束、不再接着睡（只认临时醒着的）；
+          end_awake（id）：（第 9 批）临时醒着的那条「叫醒」—— 彻底结束、不再接着睡（只认临时醒着的）；
           edit（n, when, confirm）：改时间 —— 先回显「= 11-27 08:00」，带 confirm 再来一次才改（时间按确认那一下重新算）；
           snooze（n, minutes 1～1440）：推迟这一次（从排好的时间和现在里晚的那个算起）；pause / resume（n）：只对重复的；
           preview（n, confirm）：预览到点那句 —— 先回「要叫一次模型（今天还能预览 N 次）」，带 confirm 才叫模型（不发、不改、不记）；
           risk_clear（platform 可不给, confirm）：（promise-09）手动解除 QQ 风控的整号暂停 —— 先回会解除哪几个，带 confirm 才解除；
-          test_clock（offset）：只在测试模式。edit / snooze / pause / resume / preview 碰上正在发的那件 → 「正在发，稍后再改」"""
+          test_clock（offset）：只在测试模式。edit / snooze / pause / resume / preview 碰上正在发的那件 → 「正在发，稍后再改」。
+          （v0.3.0，统一做法十一）set_conf（key, value）/ conf_ack（key）：改本插件白名单里的配置（CONF_PANEL，fishkit ConfEdit：按 schema
+          校验、save_config 不重载插件、记审计）；hold（kind=noted, scope=* / p / 见过的群的 ref, hours | until=morning）：「这一阵」
+          先别认答应的事；unhold（id）：撤销 —— Holds 的 id / pause:编号（暂停到某个点的：马上恢复）/ snooze:编号（刚才的推迟改回去）；
+          pause 另认 days（1～60）或 until（时间说法：先回显再确认）：暂停到那个点、到点自己恢复"""
         from astrbot.api.web import request
 
         try:
             body = await request.json({}) or {}
             body = body if isinstance(body, dict) else {}
             op, now = str(body.get("op") or "").strip(), self.now()
-            full = self._full_param(body)
+            full, result = self._full_param(body), None
             if op not in PANEL_OPS:
                 return {"status": "error", "message": "不认识的操作"}
             if op in TASK_OPS:
                 return await self._task_op(op, body, now, full)
+            if op in ("set_conf", "conf_ack", "hold", "unhold"):
+                return self._panel_op(op, body, now, full)
             if op in ("cancel", "done"):
                 t = self.table.find(body.get("n"))
                 if op == "done" and t is not None and t.get("status") == "paused":
@@ -2300,33 +2561,38 @@ class FatfishPromise(Star):
                 if op == "cancel":
                     self.table.cancel(t, PANEL_BY, now)
                     self._audit("cancel", t, "取消了", now)
+                    result = {"op": op, "n": t["n"], "text": f"#{t['n']} 取消了"}
                 else:
                     self.table.done(t, "（面板里打的勾）", now, by="panel")
                     self._audit("done", t, "标成做了", now)
+                    result = {"op": op, "n": t["n"], "text": f"#{t['n']} 标成做了"}
             elif op == "end_hold":
                 rid = str(body.get("id") or "")
-                rec, _ = self.holds.find(rid)  # 正在生效的，或者（promise-C2）临时醒着的那条：「让它回来」= 彻底结束、不再接着睡
+                rec, _ = self.holds.find(rid)  # 正在生效的，或者（promise-C2）临时醒着的那条：「叫醒」= 彻底结束、不再接着睡
                 if not self.holds.release(rid=rid, by=PANEL_BY, now=now):
                     return {"status": "error", "message": "没找到正在生效的这一条"}
                 where = f"（{self._where(rec.get('conv'))}）" if isinstance(rec, dict) else ""
-                self.add_event("hold_end", f"面板里结束了一条约束{where}", now, audit=True, op="end_hold")
+                self.add_event("hold_end", f"面板里叫醒了{where}", now, audit=True, op="end_hold")
+                result = {"op": op, "text": "叫醒了：这一条结束了"}
             elif op == "end_awake":
                 rid = str(body.get("id") or "").strip()[:40]
                 rec, kind = self.holds.find(rid)
                 if kind != "awake" or not isinstance(rec, dict):
-                    return {"status": "error", "message": "没找到临时醒着的这一条（正在生效的约束用「让它回来」那个按钮）"}
+                    return {"status": "error", "message": "没找到临时醒着的这一条（它说了去睡、正在睡的那条用它那一行的「叫醒」）"}
                 if not self.holds.release(rid=rid, by=PANEL_BY, now=now):
                     return {"status": "error", "message": "这一条已经结束了（原来的点到了）"}
-                self.add_event("hold_end", f"面板里让它回来了（{self._where(rec.get('conv'))}：临时醒着结束，不再接着睡）", now,
+                self.add_event("hold_end", f"面板里叫醒了（{self._where(rec.get('conv'))}：临时醒着结束，不再接着睡）", now,
                                audit=True, op="end_awake")
+                result = {"op": op, "text": "叫醒了（不再接着睡）"}
             elif op == "risk_clear":
                 return self._risk_clear(body, now, full)
             elif op == "test_clock" and self.test:
                 self.clock.offset = num(body.get("offset"), 0.0)
                 logger.info(f"{TAG} 测试：把钟拨到 {fmt(self.now(), self.tz, '%m-%d %H:%M:%S')}")
+                result = {"op": op, "text": "钟拨好了"}
             else:  # 不在测试模式时的 test_clock
                 return {"status": "error", "message": "不认识的操作"}
-            return self._action_ok(full)
+            return self._action_ok(full, result)
         except Exception as e:
             logger.warning(fk.clip(f"{TAG} 面板操作出错：{e!r}", 300))
             return {"status": "error", "message": "出错了（日志里有原因）"}
@@ -2341,26 +2607,107 @@ class FatfishPromise(Star):
         if not truthy(body.get("confirm"), False):
             desc = "、".join(f"{r['platform']}（" + (f"暂停到 {fmt(r['until'], self.tz, '%m-%d %H:%M')}" if r["until"]
                                                     else f"最近被拦了 {r['hits']} 次") + "）" for r in live)
+            text = f"解除 QQ 风控的暂停：{desc}？解除以后马上恢复主动发消息，再被拦两次会重新暂停"
             return {"status": "ok", "data": {"need_confirm": True, "op": "risk_clear", "platforms": [r["platform"] for r in live],
-                                             "text": f"解除 QQ 风控的暂停：{desc}？解除以后马上恢复主动发消息，再被拦两次会重新暂停"}}
+                                             "text": text, "what": text}}
         got = self.circuit.clear(key, now)
         self.add_event("risk_clear", f"面板里手动解除了 QQ 风控的暂停（{'、'.join(got) or '没有要解除的'}）", now, audit=True, op="risk_clear")
         return self._action_ok(full, {"op": "risk_clear", "platforms": got, "text": "解除了：主动发消息恢复了" if got else "没有要解除的"})
 
-    def _action_ok(self, full, result=None):
-        """改完了：存盘，回新的总览（面板照常重画）；result（这次做了什么）放在 data.result"""
+    def _action_ok(self, full, result=None, undo=None):
+        """改完了：存盘，回新的总览（面板照常重画）；result（这次做了什么）放在 data.result，那句话另放 data.msg（面板外壳提示用）；
+        （v0.3.0）undo = {op, …}：能撤的（推迟、暂停、这一阵、改配置）提示条里带「撤销」"""
         self.save(force=True)
         if full:
             self._note_full(True)
         data = self.snapshot(full)
         if result is not None:
             data["result"] = result
+            if result.get("text"):
+                data["msg"] = str(result["text"])
+        if undo:
+            data["undo"] = dict(undo)
         return {"status": "ok", "data": data}
+
+    def _panel_op(self, op, body, now, full):
+        """（v0.3.0，统一做法十一）面板改配置、「这一阵」：
+          set_conf {key, value}：白名单 CONF_PANEL 里的（fishkit ConfEdit：按 schema 校验，save_config 不重载插件，_conf_log 记审计）→
+            回执写原来是多少、带撤销（undo 就是改回原来的值）；conf_ack {key}：「知道了」（不再提示这一项被配置弹窗盖回去）；
+          hold {kind: noted, scope: * / p / 见过的群的 ref, hours | until: morning}：这里先别认答应的事（fishkit Holds，时长夹到 0.5～72 小时）；
+          unhold {id}：撤销 —— Holds 的（noted|…）/ pause:编号（暂停到某个点的那件：马上恢复）/ snooze:编号（刚才那次推迟改回去）"""
+
+        def err(m):
+            return {"status": "error", "message": m}
+
+        if op == "set_conf":
+            r = self._confedit().set(str(body.get("key") or ""), body.get("value"))
+            if not r.get("ok"):
+                return err(r.get("msg") or "没改成")
+            return self._action_ok(full, {"op": op, "key": r.get("key"), "text": r.get("msg")}, undo=r.get("undo"))
+        if op == "conf_ack":
+            key = str(body.get("key") or "").strip()
+            if not key:
+                return err("要说是哪一项（key）")
+            self._confedit().ack(key)
+            return self._action_ok(full, {"op": op, "key": key, "text": "好，这一项不再提示。"})
+        if op == "hold":
+            kind, scope = str(body.get("kind") or ""), str(body.get("scope") or "*")
+            if kind not in HOLD_KINDS:
+                return err("不认识的操作")
+            if not self.on():
+                return err(f"「开启 鱼力max · 说到做到」关着：设了也不生效（先打开它：{self._W('plugin:basic.enabled')}）")
+            if not self.tasks_on():
+                return err(f"「开启到点的事」关着：本来就不记新的，不用设（{self._W('plugin:tasks.enable')}）")
+            if scope == "*":
+                gk, show = "*", "所有群"
+            elif scope == "p":
+                gk, show = "p", "私聊"
+            else:
+                conv = self.seen.from_ref(scope)
+                if not conv:
+                    return err("页面过期了（认不出是哪个群）：刷新一下再选")
+                gk, show = self._gkey(conv, "group"), self.masker.where(conv)
+            r = self.panel_holds.add(kind, gk, hours=body.get("hours"), until=body.get("until"), show=show, by=PANEL_BY, now=now)
+            if not r.get("ok"):
+                return err(r.get("msg") or "没设上")
+            self._doc, self._doc_at = None, -1e18  # 体检那条「这一阵有临时设置」马上就有
+            return self._action_ok(full, {"op": op, "id": r.get("id"), "text": r["msg"] + "这段时间它答应的到点的事不记、也不花钱去认"
+                                          "（它说要去睡照样算；已经记下的到点照发；这段时间有人说「不用提醒了」也认不到，"
+                                          "要取消、改时间在面板里点）。"}, undo=r.get("undo"))
+        # unhold
+        hid = str(body.get("id") or "").strip()
+        if hid.startswith(tuple(k + "|" for k in HOLD_KINDS)):
+            r = self.panel_holds.undo(hid, now=now, by=PANEL_BY)
+            self._doc, self._doc_at = None, -1e18
+            return self._action_ok(full, {"op": op, "id": hid, "text": r.get("msg") or "撤销了。"})
+        kind, _, num_ = hid.partition(":")
+        t = self.table.find(num_) if kind in ("pause", "snooze") else None
+        if t is None:
+            return err("认不出要撤销的是哪一条（页面过期了）：刷新一下再看")
+        if t.get("n") in self.runner.firing:
+            return err("这件正在发，稍后再改")
+        n = t["n"]
+        if kind == "pause":
+            if t.get("status") != "paused":
+                return err(f"#{n} 已经没在暂停了（到点自己恢复了，或者恢复过了）")
+            r, why = self.table.resume(t, now, by=PANEL_BY)
+            if r is None:
+                return err(why)
+            did = f"撤销了暂停 → 下一次 {fmt(t['due'], self.tz, '%m-%d %H:%M')}"
+            self._audit("resume", t, did, now)
+            self._doc, self._doc_at = None, -1e18
+            return self._action_ok(full, {"op": op, "n": n, "due": t.get("due"), "text": f"#{n} {did}"})
+        r, why = self.table.unsnooze(t, now, by=PANEL_BY)
+        if r is None:
+            return err(why)
+        did = f"撤销了推迟 → 改回 {fmt(t['due'], self.tz, '%m-%d %H:%M')}"
+        self._audit("unsnooze", t, did, now)
+        return self._action_ok(full, {"op": op, "n": n, "due": t.get("due"), "text": f"#{n} {did}"})
 
     @staticmethod
     def _need_confirm(op, t, text, **extra):
-        """两步的第一步：只回要确认的那句（不改、不叫模型）"""
-        return {"status": "ok", "data": {"need_confirm": True, "op": op, "n": t["n"], "text": text, **extra}}
+        """两步的第一步：只回要确认的那句（不改、不叫模型）。what = 面板外壳确认框里问的那一句（跟 text 一样）"""
+        return {"status": "ok", "data": {"need_confirm": True, "op": op, "n": t["n"], "text": text, "what": text, **extra}}
 
     async def _task_op(self, op, body, now, full):
         """（promise-12 / C7）面板动一件事：edit / snooze / pause / resume / preview。参数不对、状态不对 → 一句人话的 error"""
@@ -2416,14 +2763,19 @@ class FatfishPromise(Star):
                 return err(why)
             at = fmt(t["due"], self.tz, "%m-%d %H:%M")
             self._audit("snooze", t, f"推迟了 {m} 分钟 → {at}", now)
-            return self._action_ok(full, {"op": "snooze", "n": n, "due": t["due"], "text": f"#{n} 推迟到 {at} 了"})
+            # （v0.3.0）提示条里带「撤销」：改回推迟前的那个点（unhold snooze:编号）
+            return self._action_ok(full, {"op": "snooze", "n": n, "due": t["due"], "text": f"#{n} 推迟到 {at} 了"},
+                                   undo={"op": "unhold", "id": f"snooze:{n}"})
+        if op == "pause" and (body.get("days") is not None or str(body.get("until") or "").strip()):
+            return self._pause_until(t, body, now, full, confirm)
         if op in ("pause", "resume"):
             r, why = (self.table.pause if op == "pause" else self.table.resume)(t, now, by=PANEL_BY)
             if r is None:
                 return err(why)
-            did = "暂停了" if op == "pause" else f"恢复了 → 下一次 {fmt(t['due'], self.tz, '%m-%d %H:%M')}"
+            did = "暂停了（手动恢复）" if op == "pause" else f"恢复了 → 下一次 {fmt(t['due'], self.tz, '%m-%d %H:%M')}"
             self._audit(op, t, did, now)
-            return self._action_ok(full, {"op": op, "n": n, "due": t.get("due"), "text": f"#{n} {did}"})
+            return self._action_ok(full, {"op": op, "n": n, "due": t.get("due"), "text": f"#{n} {did}"},
+                                   undo={"op": "unhold", "id": f"pause:{n}"} if op == "pause" else None)
         # preview
         if not self.tasks_on():
             return err("到点的事关着：到点不会发，没有要预览的")
@@ -2431,18 +2783,63 @@ class FatfishPromise(Star):
             return err("只有到点的事能预览")
         if not confirm:
             left = self.runner.preview_left(now)
-            text = (f"预览 #{n}：要叫一次模型写到点那句（不发、不改、不记；今天还能预览 {left} 次）" if left
-                    else f"今天预览的次数用完了（每天最多 {PREVIEW_DAILY} 次，也算进到点那句的每日上限）")
-            return self._need_confirm("preview", t, text, left=left)
+            if not left:  # 用完了就直说（不先问一句「要叫一次模型吗」）
+                return err(f"今天预览的次数用完了（每天最多 {PREVIEW_DAILY} 次，也算进提醒那句的每日上限）")
+            text = f"预览 #{n}：要叫一次模型写提醒时说的那句话（不发、不改、不记；今天还能预览 {left} 次）"
+            return self._need_confirm("preview", t, text, left=left, lines=["只给你看：不发出去、不改这件事、不记成做了。"])
         res = await self.runner.preview(t)
         if res.get("busy"):
             return err(f"#{n} {res.get('why')}")
-        self._audit("preview", t, "预览了到点那句（不发）" + ("" if res.get("ok") else f"：没写（{res.get('why')}）"), self.now())
+        self._audit("preview", t, "预览了提醒那句（不发）" + ("" if res.get("ok") else f"：没写（{res.get('why')}）"), self.now())
         self.save()
         if full:
             self._note_full(True)
         return {"status": "ok", "data": {"preview": self._panel_preview(res, t, full), "left": self.runner.preview_left(self.now()),
-                                         "full": bool(full)}}
+                                         "full": bool(full), "msg": f"#{n} 预览写好了（没发出去）" if res.get("ok") else f"#{n} 预览没写成"}}
+
+    def _pause_until(self, t, body, now, full, confirm):
+        """（v0.3.0，统一做法十一.4「这一阵」）重复的提醒暂停到某个点、到点自己恢复（中间过掉的几次不补，跟手动恢复一样）：
+        days（1～PAUSE_MAX_DAYS 天，面板的「暂停 1 / 3 / 7 天」）→ 直接设（撤得回，不用确认）；
+        until（时间说法「12-08」「下周一早上8点」）→ 先回显「= 12-08 08:00」，带 confirm 再来一次才设（跟改时间一样，按确认那一下重新算）"""
+
+        def err(m):
+            return {"status": "error", "message": m}
+
+        n = t["n"]
+        if t.get("kind", "task") != "task" or not t.get("repeat"):
+            return err("只有重复的提醒能暂停（一次性的可以推迟或者取消）")
+        if body.get("days") is not None:
+            try:
+                d = float(str(body.get("days")).strip())
+            except (TypeError, ValueError):
+                d = 0.0
+            if not 0 < d <= PAUSE_MAX_DAYS or d != d:
+                return err(f"暂停几天：1～{PAUSE_MAX_DAYS}")
+            until, ask = now + d * 86400, False
+        else:
+            spoken = str(body.get("until") or "").strip()
+            if len(spoken) > WHEN_MAX:
+                return err(f"暂停到什么时候：写一个时间说法（比如「12-08」「下周一早上8点」），最多 {WHEN_MAX} 个字")
+            until = parse_when(spoken, None, now, self.tz)
+            if not until:
+                return err(f"没看懂这个时间，或者那个时间已经过了：「{fk.clip(spoken, 20)}」（比如「12-08」「下周一早上8点」）")
+            if until <= now:
+                return err("这个时间已经过了")
+            if until > now + PAUSE_MAX_DAYS * 86400:
+                return err(f"最多暂停 {PAUSE_MAX_DAYS} 天（要更久就点「一直暂停」，回来再手动恢复）")
+            ask = True
+        same_year = fmt(until, self.tz, "%Y") == fmt(now, self.tz, "%Y")
+        at = fmt(until, self.tz, "%m-%d %H:%M" if same_year else "%Y-%m-%d %H:%M")
+        if ask and not confirm:
+            return self._need_confirm("pause", t, f"#{n} 暂停到 {at}（{when_text(until, now, self.tz)}）？到点自己恢复，中间那几次不补",
+                                      until=until, echo=f"= {at}")
+        r, why = self.table.pause(t, now, by=PANEL_BY, until=until)
+        if r is None:
+            return err(why)
+        self._audit("pause", t, f"暂停到 {at}（到点自己恢复）", now)
+        self._doc, self._doc_at = None, -1e18
+        return self._action_ok(full, {"op": "pause", "n": n, "until": until, "text": f"#{n} 暂停到 {at}，到点自己恢复（中间那几次不补）"},
+                               undo={"op": "unhold", "id": f"pause:{n}"})
 
     def _panel_preview(self, res, t, full=False):
         """预览的结果给面板：默认打码（那句里他的名字只留第一个字、在哪 / 给谁写成编号）；full=1 给原样（只在这次返回里）"""

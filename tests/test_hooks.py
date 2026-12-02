@@ -14,7 +14,7 @@
   - （11-27 promise-C1）发送前先存下要发的字：TTS / 文转图 / 合并转发把链换成 Record / Image / Node 以后照样认；
     AstrBot 插在最前面的「🤔 思考: …────」不认；报错文案（ERROR_HEADS、人格自定义报错、4.30 的 _llm_error_code）不当成它说的话；
     send_message_to_user 发到这个对话的字照样认（同一句只抽一次）、发到别的对话不管
-  - （promise-02 / promise-17）假的 on_llm_tool_respond(future_task)：模型已经用 AstrBot 自带的定时任务定了同一时间的 → 不进表、记 yield 事件；
+  - （promise-02 / promise-17；v0.3.0）假的 on_llm_tool_respond(future_task)：模型这一轮用 AstrBot 自带的定时任务定了 → 这一轮不进表、不调模型认、记 yield 事件；
     工具报错 / 时间对不上 / 没调工具 / 关了 tasks.yield_to_future_task → 照记
   - （统一做法一.5）流式输出：发完那一步不来时从模型原文（on_llm_response）里认；两个都来只记一次
   - （promise-06）没说时间的答应，它当场说「查到了」→ 结案；（promise-13）没记上的原因都记成事件
@@ -451,6 +451,7 @@ async def main():
     await soft_awake()
     await doctor_cmd()
     await review_fixes()
+    await noted_hold()
 
 
 def onebot(uid, role, gid="7001", card="", post_type="message"):
@@ -531,7 +532,7 @@ async def group_admins():
     sleep_in(p, G1, "group", NIGHT)
     sleep_in(p, G2, "group", NIGHT)
     txt = p.cmd_text(admin_ev("owner"), "叫醒", "")
-    check("1 条约束结束了" in txt and not p.holds.live(G1, NIGHT + 1) and p.holds.live(G2, NIGHT + 1), "群主叫醒：只结束本群的", txt)
+    check("1 条（去睡 / 少说这类）结束了" in txt and not p.holds.live(G1, NIGHT + 1) and p.holds.live(G2, NIGHT + 1), "群主叫醒：只结束本群的", txt)
     evs = [x["text"] for x in p.store.data["events"]]
     check(any("群管理员" in x and "老*" in x for x in evs) and any("群主" in x and "老*" in x for x in evs)
           and not any(LW in x or "老王" in x for x in evs), "「最近发生的」里记着是哪个群管 / 群主做的（打码）", evs)
@@ -596,8 +597,8 @@ async def tz_follow():
     check(p4.tz_label == "UTC-5", "basic.tz 只填了空格：一样当留空，跟 AstrBot")
     LOGS.clear()
     p5 = M.FatfishPromise(TzCtx("Asia/Beijing"), {})
-    check(p5.tz_label == "北京时间" and any("AstrBot 配置里的时区" in x and "认不出" in x for x in LOGS),
-          "AstrBot 里写了认不出的时区（Asia/Beijing）：先按北京时间，日志说清楚是 AstrBot 那边的", LOGS[-2:])
+    check(p5.tz_label == "北京时间" and any("认不出 AstrBot 的时区" in x and "系统设置" in x and "安装 Pip 库" in x for x in LOGS),
+          "AstrBot 里写了认不出的时区（Asia/Beijing）：先按北京时间，日志说清楚是 AstrBot 那边的、时区在「系统设置」、tzdata 在「安装 Pip 库」装", LOGS[-2:])
 
 
 # ───────── 11-27 第 3 批：说出口的字取对（promise-C1）、future_task 让路（promise-02）、流式兜底、兑现结案（promise-06）─────────
@@ -737,12 +738,13 @@ async def send_tool():
 
 
 async def future_task():
-    print("\n[9 promise-02：模型已经用 AstrBot 自带的 future_task 定了的，不再记一遍]")
+    print("\n[9 promise-02 / v0.3.0（Mario 定的）：模型这一轮用 AstrBot 自带的 future_task 定了提醒 → 这一轮整个交给 AstrBot（不记、也不调模型认）]")
     meet = {"type": "task", "what": "提醒他开会", "when": "明早8点", "repeat": "", "via": "", "quote": "明早8点提醒你开会"}
     daily = {"type": "task", "what": "提醒他开会", "when": "每天早上8点", "repeat": "每天", "via": "", "quote": "每天早上8点提醒你开会"}
     one = {"action": "create", "run_once": True, "run_at": "2026-11-09T08:00:00+08:00", "note": "提醒阿木开会"}
     every = {"action": "create", "cron_expression": "0 8 * * *", "note": "每天提醒阿木开会"}
     OK1 = ToolResult("Scheduled future task abc (active_agent_task) one-time at 2026-11-09 08:00:00+08:00.")
+    OFF = {"tasks": {"yield_to_future_task": False}}  # 关掉「这一轮就不记」：不让，两边都记（跟 v0.2 里关掉一样）
 
     async def turn(tool_args=None, result=OK1, it=meet, conf=None, ctx=None, bot="好的 明早8点提醒你开会", user="明早8点提醒我开会"):
         p, c, box = plugin(conf or {}, DAY, ctx=ctx)
@@ -756,39 +758,38 @@ async def future_task():
 
     p, c = await turn(one)
     ys = events(p, "yield")
-    check(not p.table.pending() and c.prompts, "回退检查：先 future_task(create, run_at=明早 8 点) 再说「好的明早8点提醒你开会」→ 不进表（老的：到点 AstrBot 发一条、插件再 @ 一条）",
+    check(not p.table.pending() and not c.prompts,
+          "回退检查：先 future_task(create, run_at=明早 8 点) 再说「好的明早8点提醒你开会」→ 不进表，而且这一轮不调模型去认（老的：先抽一次再比时间）",
           (p.table.pending(), c.prompts))
+    check(p.ledger.used("extract", now=DAY) == 0, "这一轮认它答应了什么的次数一次都没占（不花钱）")
     check(ys and ys[-1].get("cat") == "future_task" and ys[-1].get("uk", "").startswith("u:") and ys[-1].get("ck", "").startswith("c:")
-          and not re.search(r"\d", ys[-1]["uk"] + ys[-1]["ck"]) and "future_task" in ys[-1]["text"] and AMU not in ys[-1]["text"] and "阿木" not in ys[-1]["text"],
+          and not re.search(r"\d", ys[-1]["uk"] + ys[-1]["ck"]) and "AstrBot 自带的定时任务" in ys[-1]["text"] and "这里不记" in ys[-1]["text"]
+          and AMU not in ys[-1]["text"] and "阿木" not in ys[-1]["text"],
           "记了一条 yield 事件（cat=future_task，带打码的人键 / 对话键，字里没有原号、名字）", ys[-1:])
-    check(any("让路" in x and "future_task" in x for x in LOGS), "日志一行：让给了 AstrBot 自带的定时任务", [x for x in LOGS if "future_task" in x])
+    check(any("交给 AstrBot" in x and "定时任务" in x for x in LOGS), "日志一行：这一轮交给 AstrBot 自带的定时任务", [x for x in LOGS if "定时任务" in x])
     p, c = await turn(one, result=ToolResult("error: run_at must be ISO datetime, e.g., 2026-02-02T08:00:00+08:00"))
-    check(len(p.table.pending()) == 1 and not events(p, "yield"), "future_task 报错了（error: 开头，AstrBot 没定上）→ 照记（不白让）")
+    check(len(p.table.pending()) == 1 and not events(p, "yield") and c.prompts, "future_task 报错了（error: 开头，AstrBot 没定上）→ 照认、照记（不白交出去）")
     p, c = await turn(None)
     check(len(p.table.pending()) == 1 and not events(p, "yield"), "这一轮没调 future_task → 照记")
     p, c = await turn(every, ToolResult("Scheduled future task abc (active_agent_task) expression '0 8 * * *' (next 2026-11-09 08:00:00+08:00)."),
                       it=daily, bot="好 以后每天早上8点提醒你开会", user="以后每天早上8点提醒我开会", ctx=TzCtx("Asia/Shanghai"))
-    check(not p.table.pending() and events(p, "yield"), "cron「0 8 * * *」（AstrBot 按北京时间排）+ 它答应的也是每天 8 点 → 让路")
+    check(not p.table.pending() and events(p, "yield") and not c.prompts, "cron「0 8 * * *」定成了 + 它答应的也是每天 8 点 → 这一轮交给 AstrBot、不去认")
     p, c = await turn(dict(one, run_at="2026-11-09T09:00:00+08:00"))
-    check(len(p.table.pending()) == 1 and not events(p, "yield"), "回退检查：future_task 定的是 9 点（时间对不上，是另一件事）→ 照记，不误让")
+    check(not p.table.pending() and events(p, "yield") and not c.prompts,
+          "（v0.3.0）future_task 定的是 9 点、嘴上说的是 8 点（时间对不上）→ 照样整轮交给 AstrBot（不再比时间：工作日 / 每周 / 差 10 分钟以上的不会再提醒两次）")
     p, c = await turn(every)
-    check(len(p.table.pending()) == 1, "它答应的是一次性的、future_task 定的是每天的 → 不让（让了以后那几天也没了）")
-    p, c = await turn(one, conf={"tasks": {"yield_to_future_task": False}})
-    check(len(p.table.pending()) == 1 and not events(p, "yield"), "关了 tasks.yield_to_future_task（想要双保险）→ 两边都记")
+    check(not p.table.pending() and not c.prompts, "它答应的是一次性的、future_task 定的是每天的 → 也整轮交给 AstrBot")
+    bot2 = "好的 明早8点提醒你开会，我先去睡了"
+    p, c = await turn(one, bot=bot2)
+    check(not p.table.pending() and not c.prompts and p.holds.live(G1, DAY + 1) and p.holds.live(G1, DAY + 1)[0].get("provisional"),
+          "同一句句尾说了「我去睡了」：不调模型，照样按规则马上记上（交给 AstrBot 的只是到点的事）", p.holds.live(G1, DAY + 1))
     p, c = await turn({"action": "list"}, ToolResult("No cron jobs found."))
     check(len(p.table.pending()) == 1, "future_task 只是 list / delete：不算定了，照记")
     p, c = await turn({"action": "edit", "job_id": "abc", "run_at": "2026-11-09T08:05:00+08:00"}, ToolResult("Updated future task abc (active_agent_task)."))
-    check(not p.table.pending() and events(p, "yield"), "future_task(edit) 把一件改到明早 8:05（差 5 分钟以内）→ 也算定了，让路")
-    p, c = await turn({"action": "create", "run_once": True, "run_at": "2026-11-09T08:00:00", "note": "x"}, ctx=TzCtx("Asia/Tokyo"))
-    check(not p.table.pending() and events(p, "yield"),
-          "run_at 不带时区：按 AstrBot 配置的时区算（东京的明早 8 点 = 它答应的明早 8 点）→ 让路", (p.tz_label, p.table.pending()))
-    p, c = await turn({"action": "create", "run_once": True, "run_at": "2026-11-09T08:00:00", "note": "x"},
-                      ctx=TzCtx("Asia/Tokyo"), conf={"basic": {"tz": "Asia/Shanghai"}})
-    check(len(p.table.pending()) == 1 and not events(p, "yield"),
-          "插件自己按北京时间算、AstrBot 按东京排：东京 8 点 = 北京 7 点，跟它答应的北京 8 点差一小时 → 不让（照 AstrBot 真会发的时间比）")
+    check(not p.table.pending() and events(p, "yield"), "future_task(edit) 改成功了 → 也算这一轮定了，交给 AstrBot")
     p, c = await turn({"action": "create", "run_once": True, "run_at": "明天早上8点", "note": "x"}, ToolResult("Scheduled future task abc."))
-    check(len(p.table.pending()) == 1, "run_at 看不懂（算不出来）→ 当没对上：照记（宁可两条也不漏）")
-    # 先发 send_message_to_user、后调 future_task（同一批工具调用）：抽完 apply 时看得到后来记的那件
+    check(not p.table.pending() and events(p, "yield"), "不再看它定的是几点：工具说定成了就算这一轮定了（run_at 写成什么样都一样）")
+    # 先发 send_message_to_user、后调 future_task（同一批工具调用）：发的那一刻已经交去认了，认回来时看得到后来记的那件 → 丢掉到点的事
     p, c, box = plugin({}, DAY)
     c.reply = items(meet)
     e = Ev(AMU, "明早8点提醒我开会", reply="嗯")
@@ -796,7 +797,23 @@ async def future_task():
                     ToolResult("Message sent to session napcat:GroupMessage:7001"))
     await p.on_tool(e, Tool("future_task"), one, OK1)
     await drain(p)
-    check(not p.table.pending() and events(p, "yield"), "先用 send_message_to_user 答应、再调 future_task：一样让路")
+    check(not p.table.pending() and events(p, "yield"), "先用 send_message_to_user 答应、再调 future_task：认回来也丢掉到点的事，记一条 yield")
+
+    print("\n[9b 关掉「AstrBot 的定时任务这一轮定了，这一轮就不记」：不让，两边都记（跟 v0.2 里关掉一样）]")
+    for label, args in (("明早 8 点（时间对得上）", one), ("9 点（时间对不上）", dict(one, run_at="2026-11-09T09:00:00+08:00")), ("每天的 cron", every)):
+        p, c = await turn(args, conf=OFF)
+        check(len(p.table.pending()) == 1 and not events(p, "yield") and c.prompts,
+              f"关着、future_task 定的是{label}：照认、照记进表（不让），不记 yield", (p.table.pending(), events(p, "yield")))
+    p, c, box = plugin(OFF, DAY)
+    c.reply = items(meet)
+    e = Ev(AMU, "明早8点提醒我开会", reply="嗯")
+    await p.on_tool(e, Tool("send_message_to_user"), {"messages": [{"type": "plain", "text": "好的 明早8点提醒你开会"}]},
+                    ToolResult("Message sent to session napcat:GroupMessage:7001"))
+    await p.on_tool(e, Tool("future_task"), one, OK1)
+    await drain(p)
+    check(len(p.table.pending()) == 1 and not events(p, "yield"), "关着、先发 send_message_to_user 再调 future_task：认回来照记（不丢）")
+    check(not hasattr(M.Runner, "_yield_to") and not hasattr(importlib.import_module(f"{M.__name__.rsplit('.', 1)[0]}.core.table"), "same_as_future"),
+          "比时间那一套（只让同一时间的那件）删了：开关只有「整轮让」和「不让」两档")
     p, c = await turn(one)
     st = p.table.state_for(AMU, G1, DAY + 60)
     text, _ = M.turn_block(st, [], [], DAY + 60, BJ, "北京时间", AMU, "明早8点提醒我开会")
@@ -1195,7 +1212,7 @@ async def entry_gate():
           "回退检查：硬睡档管理员发「/说到做到 叫醒」→ 入口不算叫它：不记、不发系统提示、不挡（老的：先被记成叫它、还收到一句系统提示）",
           (e.no_llm, rec, ctx.sent))
     txt = p.cmd_text(e, "叫醒", "")
-    check("1 条约束结束了" in txt and not p.holds.live(G1, box["t"]), "指令自己照常把它叫醒", txt)
+    check("1 条（去睡 / 少说这类）结束了" in txt and not p.holds.live(G1, box["t"]), "指令自己照常把它叫醒", txt)
     p, ctx, box = plugin({})
     rec = sleep_in(p, G1, "group", NIGHT)
     box["t"] = NIGHT + 1200
@@ -1346,7 +1363,7 @@ async def instant_hold():
     await p.on_deco(e3)
     check(e3.get_result() is None, "还在路上的那条接没叫它的话：不发")
     ev = events(p, "hold")
-    check(ev and "规则先认的，等抽取确认" in ev[-1]["text"] and "我先去睡了" in ev[-1]["text"] and "7001" not in ev[-1]["text"],
+    check(ev and "规则先认的，等后台再认一遍" in ev[-1]["text"] and "我先去睡了" in ev[-1]["text"] and "7001" not in ev[-1]["text"],
           "「最近发生的」记了一笔（写明是规则先认的；对话打码）", ev[-1:])
     hid, n0 = live[0]["id"], live[0]["n"]
     ctx.go.set()
@@ -1498,7 +1515,7 @@ async def soft_awake():
     await p.gate(e5)
     check(not e5.stopped and p.holds.awake(G1, box["t"]) and p.holds.awake(G1, box["t"])["wakes"] == 2, "又有人找：再醒一会儿")
     txt = p.cmd_text(Ev(BOSS, "说到做到 叫醒", extra=cmd_extra()), "叫醒", "")
-    check("1 条约束结束了" in txt and "不会再接着睡" in txt and p.holds.awake(G1, box["t"]) is None, "管理员「/说到做到 叫醒」：临时醒着的那条彻底结束（不再接着睡）", txt)
+    check("1 条（去睡 / 少说这类）结束了" in txt and "不会再接着睡" in txt and p.holds.awake(G1, box["t"]) is None, "管理员「/说到做到 叫醒」：临时醒着的那条彻底结束（不再接着睡）", txt)
     box["t"] += 3600
     await p.runner.round()
     check(not p.holds.live(G1, box["t"]), "叫醒以后：到点也不再接着睡")
@@ -1591,11 +1608,18 @@ async def doctor_cmd():
         return outs[0][1] if outs else ""
 
     txt = await say(Ev(BOSS))
-    check(txt.startswith("鱼力max · 说到做到 v") and "体检（AstrBot" in txt and "只读，没改任何设置" in txt and "【" in txt,
-          "AstrBot 管理员在群里发「/说到做到 体检」：回体检（头一行汇总、问题一条条、最后说只读）", txt[:300])
+    check(txt.startswith("鱼力max · 说到做到 v") and "体检（AstrBot" in txt and "只读，没改任何设置" in txt
+          and ("【" in txt or txt.splitlines()[0].endswith("：正常")) and "项正常" in txt,
+          "AstrBot 管理员在群里发「/说到做到 体检」：回体检（头一行一句话状态、要处理 / 建议一条条、提示和正常只数个数、最后说只读）", txt[:300])
     check(not ctx.prompts and not ctx.sent and json.dumps(p.config, ensure_ascii=False, sort_keys=True) == conf_before,
           "体检不叫模型、不发别的消息、不改配置")
-    check(not leaked(txt) and len(re.findall(r"^【(?:错误|警告)】", txt, re.M)) <= 6, "群里的回话打码（没有测试号码），最多列 6 条", leaked(txt))
+    check(not leaked(txt) and len(re.findall(r"^【(?:要处理|建议)】", txt, re.M)) <= 6 and not re.search(r"^【正常】", txt, re.M)
+          and len(re.findall(r"^【提示】", txt, re.M)) <= 2,
+          "群里的回话打码（没有测试号码），要处理 / 建议最多列 6 条，提示最多列最要紧的 2 条（十一.2），正常不一条条列", leaked(txt))
+    tail = (["只读，没改任何设置；要改的请 AstrBot 管理员在 WebUI 里改。", "面板：WebUI 左侧「扩展功能」→「说到做到面板」（最上面点开「体检明细」）"]
+            if p._web_ok else ["只读，没改任何设置；要改的请 AstrBot 管理员在 WebUI 里改。"])  # 这个假 AstrBot 没有面板接口：不叫人去面板看
+    check("（新手先做）" in txt and txt.splitlines()[-len(tail):] == tail,
+          "（十一.2）群里的体检：列出「新手先做」的提示；最后说要改请 AstrBot 管理员在 WebUI 里改（有面板时再一行写面板在哪）", txt[-300:])
     box["t"] = DAY + 10
     e2 = Ev(BOSS)
     outs = [x async for x in p.cmd(e2, "体检", "", "")]
@@ -1618,8 +1642,8 @@ async def doctor_cmd():
     check(await say(e3) == "" and e3.no_llm, "同一个群 30 秒里拒过一次：再发不回（不刷屏）")
     box["t"] = DAY + 400
     priv = await say(Ev(AMU, gid=""))
-    check(priv.startswith(M.DOCTOR_DENY) and "管理员 ID" in priv and "面板「体检」页" in priv and not leaked(priv),
-          "私聊里没有群身份：普通人看不了；（11-27 复查 7）后面补一句怎么才能看（QQ 号加进「管理员 ID」，或者看面板「体检」页）", priv)
+    check(priv.startswith(M.DOCTOR_DENY) and "管理员 ID" in priv and "面板最上面那句话" in priv and not leaked(priv),
+          "私聊里没有群身份：普通人看不了；（11-27 复查 7）后面补一句怎么才能看（QQ 号加进「管理员 ID」，或者看面板最上面那句话）", priv)
     pg, ctxg, boxg = plugin({"basic": {"group_admin_rights": False}}, DAY)
     outs = [x async for x in pg.cmd(Ev(LW, raw=onebot(LW, "admin")), "体检", "", "")]
     check(outs and outs[0][1] == M.DOCTOR_DENY, "关了「群主 / 群管理员能在本群管事」：群管理员也看不了", outs)
@@ -1642,17 +1666,21 @@ async def doctor_cmd():
         check(f"{w8} 这个会话里发不了" in txt and not leaked(txt), "AstrBot 管理员私聊：全部都看得到（打码）", txt)
         r = await p.web_doctor()
         data = r.get("data") or {}
-        check(r["status"] == "ok" and data.get("items") and data.get("faq") and data.get("yields") and data.get("summary")
-              and not leaked(json.dumps(data, ensure_ascii=False)),
-              "面板接口 doctor：体检结构 + 「哪里不对」表 + 让路表，打码", {k: data.get(k) for k in ("summary", "version")})
-        check(p.snapshot()["doctor"] and p.snapshot()["doctor"]["summary"] == data["summary"], "面板总览带上次体检的汇总（体检条用）")
+        check(r["status"] == "ok" and data.get("items") and set(data.get("summary") or {}) == {"error", "warn", "info", "ok", "skip"}
+              and isinstance(data.get("headline"), str) and data["headline"] and isinstance(data.get("peers"), dict)
+              and "faq" not in data and "yields" not in data and not leaked(json.dumps(data, ensure_ascii=False)),
+              "面板接口 doctor（十.2）：体检结构 + headline（一句话状态）+ peers（同类插件）；不再带整张常见问题表和同类插件表；打码",
+              {k: data.get(k) for k in ("summary", "headline", "version")})
+        sd = p.snapshot()["doctor"]
+        check(sd and {k: sd[k] for k in data["summary"]} == data["summary"] and sd["headline"] == data["headline"],
+              "state 里顺带上次体检的汇总和一句话状态（跟 doctor 接口一样）", sd)
     finally:
         SP.data.clear()
 
     print("  -- 不归它管的群 --")
     p, ctx, box = plugin({"basic": {"groups": ["7002"]}}, DAY)
     txt = await say(Ev(BOSS))
-    check("不归说到做到管" in txt and "【警告】" in txt, "AstrBot 管理员在不归它管的群里发：照样回，多一条「这个群不归说到做到管」", txt[:300])
+    check("不归说到做到管" in txt and "【建议】" in txt, "AstrBot 管理员在不归它管的群里发：照样回，多一条「这个群不归说到做到管」（建议）", txt[:300])
     e = Ev(LW, raw=onebot(LW, "owner"))
     outs = [x async for x in p.cmd(e, "体检", "", "")]
     check(not outs and e.no_llm, "不归它管的群：群主发也不回（promise-23①：这里什么都不列）", outs)
@@ -1661,9 +1689,10 @@ async def doctor_cmd():
     p, ctx, box = plugin({}, DAY)
     p.table.add_task(G1, G1, "group", AMU, "阿木", "提醒他交作业", DAY + 3600, now=DAY)
     txt = await say(Ev(BOSS), "")
-    check(txt.splitlines()[0].startswith("体检：") and ("项错误" in txt.splitlines()[0] or "项警告" in txt.splitlines()[0])
-          and "发 /说到做到 体检 看" in txt.splitlines()[0] and "这个群" not in txt.splitlines()[0],
-          "AstrBot 管理员发「/说到做到」：第一行「体检：N 项错误、N 项警告（发 /说到做到 体检 看）」", txt[:200])
+    l0 = txt.splitlines()[0]
+    check(l0.startswith("体检：") and (l0 == "体检：正常" or re.fullmatch(r"体检：有 \d+ (?:件事要处理(?:、\d+ 条建议)?|条建议)（发 /说到做到 体检 看）", l0))
+          and "这个群" not in l0,
+          "AstrBot 管理员发「/说到做到」：第一行「体检：正常」或「体检：有 N 件事要处理、N 条建议（发 /说到做到 体检 看）」（fishkit.check_status_line）", txt[:200])
     txt = await say(Ev(LW, raw=onebot(LW, "admin")), "")
     check(txt.startswith("体检："), "本群群管理员：也有这一行", txt[:80])
     txt = await say(Ev(AMU), "")
@@ -1673,9 +1702,12 @@ async def doctor_cmd():
     check("体检" not in txt.splitlines()[0], "名片叫「群主」的普通群友：也不加")
     p2, _, _ = plugin({"basic": {"enabled": False}}, DAY)
     outs = [x async for x in p2.cmd(Ev(BOSS), "", "", "")]
-    check(outs and outs[0][1] == "说到做到的总开关关着。", "总开关关着：照旧回那一句（不加汇总）", outs)
+    check(outs and outs[0][1].startswith("说到做到关着（「开启 鱼力max · 说到做到」没开）：什么都不做。")
+          and "插件卡片上的齿轮 →「总开关和范围」→「开启 鱼力max · 说到做到」（先打开这一组的「显示高级项」）" in outs[0][1]
+          and not outs[0][1].startswith("体检"),
+          "总开关关着：回一句，写清是哪一项、在哪改（fishkit 的位置表；排查表 14），不加体检汇总", outs)
     outs = [x async for x in p2.cmd(Ev(BOSS), "体检", "", "")]
-    check(outs and "总开关关着" in outs[0][1], "总开关关着也能体检（第一条就说总开关关着）", outs[:1])
+    check(outs and "「开启 鱼力max · 说到做到」关着" in outs[0][1], "总开关关着也能体检（第一条就说「开启 鱼力max · 说到做到」关着）", outs[:1])
 
     print("  -- （promise-13）本人看得到自己最近哪件没记上、为什么 --")
     p, ctx, box = plugin({}, DAY)
@@ -1700,21 +1732,21 @@ async def doctor_cmd():
     check("最近没记上的：" in txt and "已满" in txt and "提醒他喝水" in txt, "挂满了记不上：写「已满：同时挂着的件数到上限了」", txt)
     res = await p.doctor(force=True)
     full = [x for x in res["items"] if x["id"] == "promise.rejects.full"]
-    check(full and full[0]["status"] == "warn" and "已满（1 条）" in full[0]["title"] and full[0]["ref"] == "plugin:tasks.max_pending",
-          "体检里也按原因分了类（已满 1 条，指向「每人同时最多挂几件」）", full)
+    check(full and full[0]["status"] == "info" and "已满（1 条）" in full[0]["title"] and full[0]["ref"] == "plugin:tasks.max_pending",
+          "体检里也按原因分了类（已满 1 条：提示，照设定在走；指向「每人同时最多挂几件」）", full)
 
     print("  -- 开机日志只有问题行（initialize 一遍；平台加载后再一遍，重复的不再写）--")
-    p, ctx, box = plugin({}, DAY)
+    p, ctx, box = plugin({"extract": {"daily_max": 0}, "tasks": {"speak_daily_max": 0}}, DAY)  # 两处上限填了 0：两条建议
     LOGS.clear()
     await p.initialize()
     res = p._doc
     probs = [x for x in res["items"] if x["status"] in ("error", "warn")]
-    oks = [x["title"] for x in res["items"] if x["status"] == "ok"]
+    quiet = [x["title"] for x in res["items"] if x["status"] in ("ok", "info")]
     lines = [x for x in LOGS if "体检" in x]
-    check(probs and len(lines) == len(probs) + 1 and lines[-1].startswith("[说到做到] 体检：") and "看明细" in lines[-1],
-          f"initialize：问题 {len(probs)} 行 + 一行汇总", lines)
-    check(not any(t in x for x in lines for t in oks) and any(x.startswith("WARN") for x in lines if "【错误】" in x),
-          "正常的一条都不写；错误打警告级", lines)
+    check(len(probs) >= 2 and len(lines) == len(probs) + 1 and "[说到做到] 体检（开机）：有 " in lines[-1] and "看明细" in lines[-1],
+          f"initialize：要处理 / 建议 {len(probs)} 行 + 一行汇总（fishkit.check_log）", lines)
+    check(not any(t in x for x in lines[:-1] for t in quiet) and all(x.startswith("WARN") and "体检【建议】" in x for x in lines[:-1]),
+          "提示、正常的一条都不写成行（十.1：提示不写成警告）；要处理 / 建议打警告级", lines)
     check(not leaked("\n".join(LOGS)), "日志里没有测试号码、名字")
     LOGS.clear()
     p.boot_delay = 0
@@ -1722,7 +1754,14 @@ async def doctor_cmd():
     await p.on_platform_loaded()  # 一个平台来一次：连着来两次只跑最后那一次
     await drain(p)
     lines = [x for x in LOGS if "体检" in x]
-    check(len(lines) == 1 and "体检：" in lines[0], "平台加载后（on_platform_loaded）再查一遍：同样的问题不再写，只写一行汇总", lines)
+    check(len(lines) == 1 and "体检（平台加载完）：" in lines[0], "平台加载后（on_platform_loaded）再查一遍：同样的问题不再写，只写一行汇总", lines)
+    p2, _, _ = plugin({}, DAY)
+    LOGS.clear()
+    await p2.initialize()
+    lines = [x for x in LOGS if "体检" in x]
+    check(len(lines) == 1 and "体检（开机）：正常" in lines[0] and "条提示" in lines[0] and not any(x.startswith("WARN") for x in lines),
+          "默认配置（没另选模型、AstrBot 定时任务开着……）：开机日志只有一行汇总「正常；另有 N 条提示」，一条警告都不写", lines)
+    await p2.terminate()
     await p.terminate()
 
 
@@ -1907,6 +1946,66 @@ async def review_fixes():
         res = await pz.doctor(force=True)
         tzi = next(x for x in res["items"] if x["id"] == "tz")
         check(tzi["ref"] == "plugin:basic.tz" and "local" in tzi["fix"] and "跟服务器" in tzi["title"], "体检那一项写着怎么改（填 AstrBot 的时区 / 填 local）", tzi)
+    finally:
+        M.StarTools = real
+
+
+async def noted_hold():
+    print("\n[26 统一做法十一.4「这一阵」：面板设了这里先别认答应的事 → 真的不记、也不花钱去认；它说要去睡照样算；别的群照常；"
+          "「/说到做到」第一行下面写着；撤销以后照常；新的插件实例读同一个存档还在、到点的没了]")
+    real = M.StarTools
+    dd = TMP / "noted_hold"
+    dd.mkdir(parents=True, exist_ok=True)
+    M.StarTools = types.SimpleNamespace(get_data_dir=lambda name: dd)
+    try:
+        p, ctx, box = plugin({}, DAY)
+        p.seen.saw(G1, "高三一班")
+        ref = p.seen.view()[0]["ref"]
+        check(ref == p.masker.key("c", G1) and p.seen.from_ref(ref) == G1 and "7001" not in json.dumps(p.seen.view(), ensure_ascii=False),
+              "见过的群：面板只拿 ref 和打码的编号（ref 认得回这个群，原号只在存档里）", p.seen.view())
+        r = p.panel_holds.add("noted", ref, hours=2, show=p.masker.where(G1), now=DAY)
+        check(r["ok"] and r["id"] == f"noted|{ref}" and "7001" not in json.dumps(p.store.data[M.HOLD_SECTION], ensure_ascii=False),
+              "设上了：存档里只有群的编号（masker.key），没有原号", p.store.data.get(M.HOLD_SECTION))
+        ctx.reply = items(WAKE)
+        await sent(p, Ev(AMU, ASK, reply=SAY))
+        sk = [x for x in events(p, "skip") if x.get("cat") == "noted"]
+        check(not p.table.pending() and not ctx.prompts and sk and "面板设了先别认答应的事" in sk[0]["text"] and "阿木" not in sk[0]["text"],
+              "这个群：它说「好 明早8点叫你起床」→ 不记、也没叫模型去认（不花钱）；「没记上的」记一条原因（打码）", (p.table.pending(), ctx.prompts, sk[:1]))
+        ctx.reply = items({"type": "hold", "kind": "sleep", "minutes": None, "quote": "我去睡了"})
+        await sent(p, Ev(AMU, "晚安", reply="困了 我去睡了"))
+        check(p.holds.live(G1, DAY + 5), "它说「我去睡了」照样算（先别认的只是答应的事；说了去睡只会让它更安静）")
+        p.holds.release(conv=G1, by="面板", now=DAY + 6)
+        G2_ = "napcat:GroupMessage:7002"
+        ctx.reply = items(WAKE)
+        await sent(p, Ev(AMU, ASK, reply=SAY, gid="7002"))
+        check(len(p.table.pending()) == 1 and p.table.pending()[0]["conv"] == G2_, "别的群（没设）：照常记", p.table.pending())
+        txt = p.cmd_text(Ev(AMU, "/说到做到"), "", "")
+        check(txt.startswith("临时：面板设了先别认答应的事（到 ") and "这段时间它答应的不记（到点自己恢复）" in txt.splitlines()[0],
+              "（十一.6）「/说到做到」看自己的那一页：第一行写着这里的临时设置（到几点）", txt[:200])
+        r2 = p.panel_holds.add("noted", "*", hours=1, show="所有群", now=DAY)
+        check(p._noted(G2_, "group", DAY) and p._noted("napcat:FriendMessage:10001", "private", DAY) is None,
+              "「所有群」那条：别的群也算；私聊不算（私聊要单独设「私聊」）")
+        p.save(force=True)
+        p2 = M.FatfishPromise(Ctx(), {})
+        check(p2._noted(G1, "group", DAY + 60) and p2._noted(G2_, "group", DAY + 60) and len(p2.panel_holds.view(DAY + 60)["rows"]) == 2
+              and p2.seen.from_ref(ref) == G1,
+              "（十一.8）新建一个插件实例读同一个数据目录（重启 / 重载）：「这一阵」那两条还在、选群下拉的群也在", p2.panel_holds.view(DAY + 60))
+        check(p2._noted(G2_, "group", DAY + 3601) is None and p2._noted(G1, "group", DAY + 3601),
+              "到点懒失效：1 小时的「所有群」那条过了就没了，2 小时的这个群的还在（存的是绝对时间，重启照算）")
+        u = p.panel_holds.undo(r["id"], now=DAY + 60)
+        p.panel_holds.undo(r2["id"], now=DAY + 60)
+        check(u["ok"] and u["msg"].startswith("撤销了：") and p._noted(G1, "group", DAY + 61) is None, "撤销：马上恢复", u)
+        ctx.prompts.clear()
+        ctx.reply = items(WAKE)
+        await sent(p, Ev(AMU, ASK, reply=SAY))
+        check(len([t for t in p.table.pending() if t["conv"] == G1]) == 1 and ctx.prompts, "撤销以后：它再答应，照常认、照常记", p.table.pending())
+        M.StarTools = real  # 下面这个是另一个插件（新的数据目录）
+        p3, ctx3, box3 = plugin({}, DAY)
+        p3.panel_holds.add("noted", "p", hours=2, show="私聊", now=DAY)
+        ctx3.reply = items(WAKE)
+        await sent(p3, Ev(AMU, ASK, reply=SAY, gid=""))
+        check(not p3.table.pending() and not ctx3.prompts and p3._noted(G1, "group", DAY) is None,
+              "「私聊」那条：私聊里答应的不记；群里不受影响", p3.table.pending())
     finally:
         M.StarTools = real
 

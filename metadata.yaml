@@ -1,8 +1,8 @@
 name: astrbot_plugin_fatfish_promise
 display_name: 鱼力max · 说到做到
-desc: 机器人答应「明早提醒你」就到点用它自己的口吻去提醒，说「我去睡了」就真的不冒泡。装上就能用，只建议给抽取选一个便宜的模型；日常闲聊不调模型，额外的调用每天有上限。和鱼力max 其他插件一起装会自动分工让路。
+desc: 机器人答应「明早提醒你」就到点用它自己的口吻去提醒，说「我去睡了」就真的不冒泡。装上就能用，只建议给「认它答应了什么」选一个便宜的模型；日常闲聊不调模型，额外的调用每天有上限。模型用 AstrBot 自带的定时任务定了提醒的那一轮交给 AstrBot，不会提醒两次；和鱼力max 其他插件一起装会自动分工。
 short_desc: 答应了就到点去做，说去睡就真不冒泡
-version: v0.2.1
+version: v0.3.0
 author: Vegra85
 repo: https://github.com/Vegra85/astrbot_plugin_fatfish_promise
 license: MIT

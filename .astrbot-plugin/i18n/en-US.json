@@ -2,77 +2,82 @@
   "metadata": {
     "display_name": "FatFish · Keeps Its Word",
     "short_desc": "Does what it promised on time; says it is off to bed and really goes quiet",
-    "desc": "When the bot promises \"I'll remind you at 8 tomorrow\", the reminder really goes out at 8, written by the bot in its own voice (with an @ in groups). When it says \"I'm off to bed\", it really stops chiming in; someone calling it wakes it up for a little while. Works out of the box; just pick a cheap model for extraction. Casual chat makes no model calls, and the extra calls have daily caps. Works alongside the other FatFish plugins without stepping on them. QQ (aiocqhttp) only; the commands and replies are in Chinese."
+    "desc": "When the bot promises \"I'll remind you at 8 tomorrow\", the reminder really goes out at 8, written by the bot in its own voice (with an @ in groups). When it says \"I'm off to bed\", it really stops chiming in; someone calling it wakes it up for a little while. Works out of the box; just pick a cheap model for recognizing promises. Casual chat makes no model calls, and the extra calls have daily caps. When the model sets a reminder with AstrBot's own scheduled tasks, that turn is left to AstrBot, so nothing is reminded twice. Works alongside the other FatFish plugins. QQ (aiocqhttp) only; the commands and replies are in Chinese."
   },
   "views": {
     "panel": {
       "title": "Keeps Its Word panel",
-      "description": "Health check, timed promises, holds, spending, troubleshooting"
+      "description": "Status, upcoming reminders, sleep / talk-less holds, health check details"
     }
   },
   "pages": {
     "panel": {
       "title": "Keeps Its Word panel",
-      "description": "Health check, timed promises, holds, spending, troubleshooting"
+      "description": "Status, upcoming reminders, sleep / talk-less holds, health check details"
     }
   },
   "config": {
     "basic": {
       "description": "Main switch and scope",
-      "hint": "First time: it works out of the box. The one thing worth doing: pick a cheap, fast model under \"Extraction model\" below, then send /说到做到 体检 (health check) - the group owner can send it in the group, or open the panel's health check tab. Leave the rest alone.",
+      "hint": "Where it works: which groups and private chats. First time: it works out of the box; the one thing worth doing is picking a cheap, fast model under \"Model for recognizing promises\" below, then sending /说到做到 体检 (health check).",
       "enabled": {
         "description": "Enable FatFish · Keeps Its Word",
-        "hint": "Off = the plugin does nothing: no recognizing, no recording, no reminders, no holds. What is already recorded stays and resumes when you turn it back on."
+        "hint": "Off = the plugin does nothing: no recognizing, no recording, no reminders, no sleep holds (what is recorded stays). You can also turn off the switch at the top right of the plugin card."
       },
       "groups": {
         "description": "Only manage these groups",
-        "hint": "Group numbers. Empty = every group. In groups not on the list it neither records what the bot promised nor holds it to what it said."
+        "hint": "Group numbers. Empty = every group. In groups not on the list it neither records what the bot promised nor holds it to \"I'm off to bed\"."
       },
       "private": {
         "description": "Manage private chats too",
-        "hint": "Reminders promised in a private chat are sent there. After it says \"I'm off to bed\" in a private chat, it still answers when the person writes again (unless the hard-sleep mode is chosen under Wake)."
+        "hint": "Reminders promised in a private chat are sent there. After it says \"I'm off to bed\" in a private chat, it still answers when the person writes again."
       },
       "show_advanced": {
-        "description": "Show this group's advanced options",
+        "description": "Show advanced options",
         "hint": "Hiding only folds them; changed values still apply."
       }
     },
     "extract": {
       "description": "Recognizing what the bot promised in what it said",
       "provider_id": {
-        "description": "Extraction model (pick a cheap one)",
-        "hint": "The one to pick: empty = the chat model, often the most expensive and slow. Pick a cheap, fast model without thinking. Casual chat never calls it; it is called once only when the bot promised something or said it is leaving."
+        "description": "Model for recognizing promises (pick a cheap one)",
+        "hint": "The one to pick: empty = the chat model, often the most expensive and slow (then capped at 100 calls a day). Pick a cheap, fast model without thinking; you can also pick it right in the panel's health check details."
       },
       "show_advanced": {
-        "description": "Show this group's advanced options",
+        "description": "Show advanced options",
         "hint": "Hiding only folds them; changed values still apply."
       }
     },
     "tasks": {
-      "description": "Things due at a time (the promise table)",
+      "description": "Things due at a time (reminders it promised)",
       "enable": {
         "description": "Enable timed promises",
-        "hint": "\"I'll remind you at 8 tomorrow\", \"wake you in 10 minutes\", \"tell you to sleep at 10:30 every night\" are recorded; when due, the bot writes a line in its own voice and the plugin sends it to that chat (with an @ in groups). Off = nothing new is recorded and nothing is sent (holds still work)."
+        "hint": "\"I'll remind you at 8 tomorrow\", \"tell you to sleep at 10:30 every night\": when due, the bot writes a line in its own voice and the plugin sends it to that chat (with an @ in groups). Off = nothing new is recorded and nothing is sent."
       },
       "show_advanced": {
-        "description": "Show this group's advanced options",
+        "description": "Show advanced options",
         "hint": "Hiding only folds them; changed values still apply."
       }
     },
     "hold": {
-      "description": "Holds for a while (sleep / away / lurk / talk less / ignore someone / no stickers)",
+      "description": "Says it is off to bed and really does it (sleep / away / go quiet / talk less / ignore someone / no stickers)",
       "enable": {
-        "description": "Enable holds",
-        "hint": "When it says \"I'm off to bed / going to lurk / I'll talk less / not talking to you / no more stickers\", it really does so in that group or chat; people who call it still get answers (see Wake). Off = it replies as usual, and active holds stop at once."
+        "description": "Enable \"says it is off to bed and really does it\"",
+        "hint": "When it says \"I'm off to bed / I'll talk less / not talking to you / no more stickers\", it really does so in that group or chat; people who call it still get answers (see Wake). Off = active ones stop at once too."
       },
       "show_advanced": {
-        "description": "Show this group's advanced options",
+        "description": "Show advanced options",
         "hint": "Hiding only folds them; changed values still apply."
       }
     },
+    "show_section": {
+      "description": "Adjust something else",
+      "labels": ["Nothing", "Wake (someone calls it after it said it is off to bed)"],
+      "hint": "Only the chosen part is shown; Nothing = folded, changed values still apply. The detail options of the four groups above are under each group's \"Show advanced options\"."
+    },
     "show_advanced": {
       "description": "Show all groups",
-      "hint": "Hiding only folds them; changed values in every group still apply. Turn it on to see the Wake group."
+      "hint": "Hiding only folds them; changed values in every group still apply."
     }
   }
 }

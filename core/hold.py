@@ -29,7 +29,7 @@
   被叫醒的那条照旧 end(woke)（历史、「你刚回来…是 XX 叫回来的」都跟以前一样，live() 也空了），另记一条「临时醒着」
   （self.d["awake"]，落盘）：对话、种类、原话、几点说的、原来到几点、临时醒到几点、谁叫的。醒着期间这个对话照常；
   每来一条找它的真人消息 main.py 调 stir 往后延；到点（tick）还没人找、原来的点还没到 → 记回原来那条（同一个编号、原话、原来的点），
-  过了原来的点 → 丢掉。硬睡档叫醒、管理员「/说到做到 叫醒」、面板「让它回来」（release）、它又说了要走（declare）都彻底结束。
+  过了原来的点 → 丢掉。硬睡档叫醒、管理员「/说到做到 叫醒」、面板「叫醒」（release）、它又说了要走（declare）都彻底结束。
 （11-27 promise-05）它句尾说了「我去睡了 / 先潜了 / 下线了 / 去吃饭了」：main.py 马上 declare(provisional=True) 按规则先记上（不等抽取）；
   抽取回来 confirm（原地换成抽取给的种类 / 原话 / 时长，编号、谁叫过它、没回几条不变）或 withdraw（抽取说其实没有：撤掉，不进历史）。
 """
@@ -55,7 +55,8 @@ KINDS = {
 GONE = ("sleep", "away", "lurk")
 VERB = {"sleep": "去睡了", "away": "走开了", "lurk": "潜水了"}
 DOZE = {"sleep": "睡", "away": "走开", "lurk": "潜水"}  # 临时醒着到点「接着…」
-PROVISIONAL = "；规则先认的，等抽取确认"  # （promise-05）先记上的那条的「怎么算的」后面带这句（面板看得到）
+PROVISIONAL = "；规则先认的，等后台再认一遍"  # （promise-05）先记上的那条的「怎么算的」后面带这句（面板看得到）
+OLD_PROVISIONAL = "；规则先认的，等抽取确认"  # v0.2.x 存档里的写法（确认时一起去掉）
 DEFAULTS = {
     "enable": True,
     "sleep_nap_min": 30,  # 白天说要睡 = 小睡几分钟（0 = 不管「睡觉」）
@@ -245,7 +246,7 @@ class Holds:
             sec, why = self.plan(kind, stated, t0)
             rec["until"], rec["plan"] = t0 + sec, why
         else:
-            rec["plan"] = str(rec.get("plan") or "").replace(PROVISIONAL, "")
+            rec["plan"] = str(rec.get("plan") or "").replace(PROVISIONAL, "").replace(OLD_PROVISIONAL, "")
         rec["kind"] = kind
         if str(say or "").strip():
             rec["say"] = str(say)[:60]
@@ -586,7 +587,7 @@ class Holds:
             if (rid and a.get("id") == rid) or (not rid and conv and a.get("conv") == conv):
                 self._drop_awake(a)
                 if float(a.get("until") or 0) > now:
-                    self.log(f"{pv.where(a.get('conv'), self.mask)} 临时醒着结束：「{pv.by(by, self.mask)}」让它回来了，不再接着"
+                    self.log(f"{pv.where(a.get('conv'), self.mask)} 临时醒着结束：「{pv.by(by, self.mask)}」叫醒了，不再接着"
                              f"{DOZE.get(a.get('kind'), '走开')}")
                     n += 1
         return n

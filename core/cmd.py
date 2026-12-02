@@ -39,11 +39,17 @@ def item_line(t, now, tz, mask=None):
     if t.get("kind") == "promise":
         return f"#{t['n']} 没说时间：{what}"
     rf = repeat_full(t, tz)  # （promise-04）「每天，还剩 7 次」「每 2 小时」
+    if t.get("status") == "paused" and t.get("pause_until"):  # （v0.3.0）暂停到某个点：到点自己恢复
+        paused = f"（暂停到 {when_text(float(t['pause_until']), now, tz)}，到点自己恢复）"
+    elif t.get("status") == "paused":
+        paused = "（暂停了" + (f"：{t['pause_why']}" if t.get("pause_why") else "") + "）"
+    else:
+        paused = ""
     return (
         f"#{t['n']} {when_text(t['due'], now, tz)} {what}"
         + (f"（{rf}）" if rf else "")
         + f" → {'私聊' if t.get('via') == 'private' or t.get('scene') != 'group' else '群里 @'}"
-        + ("（暂停了" + (f"：{t['pause_why']}" if t.get("pause_why") else "") + "）" if t.get("status") == "paused" else "")
+        + paused
     )
 
 
@@ -144,11 +150,11 @@ def run(op, arg, *, table, holds, conv, uid, name, admin, now, tz, label, mask=N
         if group:
             pend = sorted((t for t in _live(table) if t.get("conv") == conv), key=_order)
             lines = [f"{item_line(t, now, tz, mask)}（{_name(t, mask) or '某人'}）" for t in pend[:30]]
-            lines += [f"约束：{KINDS[h['kind']][0]}「{_say(h, 20, mask)}」还有 {span(float(h['until']) - now)}" for h in holds.live(conv, now)]
+            lines += [f"说了就做到：{KINDS[h['kind']][0]}「{_say(h, 20, mask)}」还有 {span(float(h['until']) - now)}" for h in holds.live(conv, now)]
             aw = _awake(holds, conv, now)
             if aw:
                 lines.append(_awake_text(aw, now, mask))
-            head = "这个群还没做的：\n" if lines else "这个群现在没有还没做的事，也没有正在生效的约束。\n"
+            head = "这个群还没做的：\n" if lines else "这个群现在没有还没做的事，它也没说过去睡 / 少说这类话。\n"
             body = head + "\n".join(lines)
             if admin:  # 跨群的只给 AstrBot 管理员（群主 / 群管只管本群）
                 body += ("\n" if lines else "") + f"别的群和私聊里的：请私聊我发 /{CMD} 全部"
@@ -156,21 +162,21 @@ def run(op, arg, *, table, holds, conv, uid, name, admin, now, tz, label, mask=N
         pend = sorted(_live(table), key=_order)
         lines = [f"{item_line(t, now, tz, mask)}（{_owner(t, mask)}，{_where(t.get('conv'), mask)}）" for t in pend[:40]]
         snap = holds.snapshot(now)
-        lines += [f"约束：{_where(h['conv'], mask)} {h['name']}「{_say(h, 20, mask)}」还有 {h['left_min']} 分钟" for h in snap["live"][:20]]
+        lines += [f"说了就做到：{_where(h['conv'], mask)} {h['name']}「{_say(h, 20, mask)}」还有 {h['left_min']} 分钟" for h in snap["live"][:20]]
         lines += [f"{_where(a['conv'], mask)} {_awake_text(a, now, mask)}" for a in (snap.get("awake") or [])[:20]]
-        return ("全部还没做的：\n" + "\n".join(lines)) if lines else "现在没有还没做的事，也没有正在生效的约束。", None
+        return ("全部还没做的：\n" + "\n".join(lines)) if lines else "现在没有还没做的事，它也没说过去睡 / 少说这类话。", None
     if op in ("叫醒", "wake"):
         if not boss:
             return "只有管理员能叫醒。", None
         aw = _awake(holds, conv, now)  # （promise-C2）临时醒着的那条也彻底结束：不再接着睡
         n = holds.release(conv=conv, by=name or uid, now=now)
         if not n:
-            return "这里没有正在生效的约束。", None
-        ev = f"{where_label(conv)} {role}用指令让它回来了" if mask is None else f"{mask.where(conv)} {role}「{me}」用指令让它回来了"
-        return f"好，这里的 {n} 条约束结束了。" + ("（它刚才是临时醒着：不会再接着睡了）" if aw else ""), ev
+            return "这里没有要叫醒的：它没说过去睡 / 少说这类话。", None
+        ev = f"{where_label(conv)} {role}用指令叫醒了" if mask is None else f"{mask.where(conv)} {role}「{me}」用指令叫醒了"
+        return f"好，叫醒了：这里它说过的 {n} 条（去睡 / 少说这类）结束了。" + ("（它刚才是临时醒着：不会再接着睡了）" if aw else ""), ev
     if op:
         return (f"用法：/{CMD}（看机器人答应你的事）· /{CMD} 取消 <编号>" + (f" · /{CMD} 全部 · /{CMD} 叫醒 · /{CMD} 体检" if boss else "")
-                + (f" · 私聊里 /{CMD} 试 <编号>（预览到点那句）" if admin else "")), None
+                + (f" · 私聊里 /{CMD} 试 <编号>（预览提醒时说的那句话）" if admin else "")), None
     here = sorted(
         (t for t in _live(table) if str(t.get("who")) == uid and seen_in(t.get("conv"), conv)), key=_order
     )

@@ -110,14 +110,15 @@ def boot_runs(lines, tag="[说到做到] "):
 
 
 def boot_ok(runs):
-    """开机体检只写问题行（错误 / 警告，一条一行、同一次开机里不重复）+ 每遍一行汇总 → (行不行, 说明)"""
+    """开机体检只写问题行（要处理 / 建议，一条一行、同一次开机里不重复；v0.3.0 起提示不写成行）+ 每遍一行汇总 → (行不行, 说明)。
+    汇总行是 fishkit.check_log 的「体检（开机）：…」「体检（平台加载完）：…」"""
     bad = []
     for i, r in enumerate(runs):
-        summ = [x for x in r if x.startswith("体检：")]
-        probs = [x for x in r if not x.startswith("体检：")]
+        summ = [x for x in r if x.startswith(("体检：", "体检（"))]
+        probs = [x for x in r if not x.startswith(("体检：", "体检（"))]
         if not summ:
             bad.append(f"第 {i + 1} 次开机没有汇总行")
-        if any(not x.startswith(("体检【错误】", "体检【警告】")) for x in probs):
+        if any(not x.startswith(("体检【要处理】", "体检【建议】")) for x in probs):
             bad.append(f"第 {i + 1} 次开机有不是问题的行")
         if len(probs) != len(set(probs)):
             bad.append(f"第 {i + 1} 次开机同一条写了两遍")

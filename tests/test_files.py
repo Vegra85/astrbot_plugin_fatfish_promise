@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """文件和规矩的检查（不用装 AstrBot）：python tests/test_files.py [插件目录 默认上一层]
-配置说明和代码里的默认值对得上、每项都有说明和提示；配置分层（新手默认只看见 6 项、‼️ 两处、hint ≤ 120 字、老键一个不少）；
-metadata / LICENSE / CHANGELOG（版本号从 metadata.yaml 读，三处一致，不写死：统一做法六.5）、i18n 四个文件、.gitattributes、CI；
-README 照鱼力max 模板（第一屏四块、章节顺序、锚点；「常见问题」「和别的插件一起装」两张表跟 core/checkup.faq_md、core/yields.md 逐字一样）；
+配置说明和代码里的默认值对得上、每项都有说明和提示；配置分层（新手默认只看见 5 项、‼️ 两处、hint ≤ 120 字、老键一个不少；
+  v0.3.0 照统一做法十.3：「开启」收进高级项、最外层「还要调别的」下拉框 show_section、价格三项 invisible）；
+metadata / LICENSE / CHANGELOG（版本号从 metadata.yaml 读，三处一致，不写死：统一做法六.5；十.5 只留最近 3 版）、i18n 四个文件、.gitattributes、CI；
+README 照十.5 瘦身（第一屏、3 步上手、常见问题、常用配置、反馈；「常见问题」跟 core/checkup.faq_md 逐字一样），别的挪到 docs/详细说明.md
+  （章节顺序、锚点、「和别的插件一起装」那张表跟 core/yields.md 逐字一样、配置全表）；
 Python 3.10 能跑；core/ 不 import AstrBot；钩子都兜着异常（不数个数）、停事件 / 清结果之前先替天使之心收口、不改系统提示；
 （第 4 批）入口闸门 + 收尾 handler 的优先级、钩子开头问 hook_allows、会话开关走 fishkit（不再靠 SessionServiceManager）；
 （第 8 批）core/ 也不 import fishkit；平台加载后再体检一遍的钩子、面板 doctor 接口在；
@@ -36,11 +38,13 @@ main_src = (d / "main.py").read_text(encoding="utf-8")
 
 print("[1 配置]")
 ADV = "show_advanced"  # 「显示高级项」开关（最外层一个、组里各一个）：不是配置分组、代码也不读它（只管 WebUI 里收不收起来）
-check([g for g in schema if g != ADV] == ["basic", "extract", "tasks", "hold", "wake"], "五组：总开关 / 抽取 / 到点的事 / 约束 / 叫醒", list(schema))
+SEC = "show_section"  # （v0.3.0，十.3）最外层「还要调别的」下拉框：也只管 WebUI 里显示哪一组
+UI = (ADV, SEC)
+check([g for g in schema if g not in UI] == ["basic", "extract", "tasks", "hold", "wake"], "五组：总开关 / 认它答应了什么 / 到点的事 / 说了去睡 / 叫醒", list(schema))
 bad = []
 for g, v in schema.items():
-    if g == ADV:
-        continue  # 最外层的「显示全部分组」开关（[1b] 单独查）
+    if g in UI:
+        continue  # 最外层的「还要调别的」、老的「显示全部分组」开关（[1b] 单独查）
     if not v.get("description") or v.get("type") != "object":
         bad.append(g)
     for k, s in (v.get("items") or {}).items():
@@ -62,7 +66,7 @@ check(all(W[k]["default"] == hd.DEFAULTS["wake_" + k] for k in W if k != ADV), "
 runner_src = (d / "modules" / "runner.py").read_text(encoding="utf-8")
 used = set(re.findall(r'(?:self|h)\.c\("(\w+)", "(\w+)"', main_src + runner_src))
 used |= {("hold", k) for k in re.findall(r'\bh\("(\w+)"', main_src)} | {("wake", k) for k in re.findall(r'\bw\("(\w+)"', main_src)}
-declared = {(g, k) for g, v in schema.items() if g != ADV for k in v["items"] if k != ADV}
+declared = {(g, k) for g, v in schema.items() if g not in UI for k in v["items"] if k != ADV}
 check(used == declared, "代码里读的配置项 = 配置说明里写的（不多不少）", (used ^ declared))
 lits = re.findall(r'(?:self|h)\.c\("(\w+)", "(\w+)", ("[^"]*"|True|False|\d+|\[\])\)', main_src + runner_src)
 mism = [(g, k, lit) for g, k, lit in lits if json.dumps(schema[g]["items"][k]["default"]) != {"True": "true", "False": "false"}.get(lit, lit)]
@@ -71,8 +75,8 @@ check(schema["tasks"]["items"]["fallback"]["default"] is True and schema["tasks"
       "主动发的消息最克制：群里在原地 @，模型叫不通才发系统提示（能关）")
 wm = W.get("mode") or {}
 check(wm.get("default") == "soft" and wm.get("options") == ["soft", "hard"] and len(wm.get("labels") or []) == 2
-      and "硬睡" in wm.get("hint", "") and "有人找就醒" in wm.get("hint", ""),
-      "（v0.1.1）叫醒那一档：默认 soft（有人找就醒），hard（硬睡）是可选的，说明里两档都写了", wm)
+      and "谁找都不回" in wm.get("hint", "") and "有人找就醒" in wm.get("hint", "") and wm.get("labels") == ["有人找就醒", "谁找都不回"],
+      "（v0.1.1）叫醒那一档：默认 soft（有人找就醒），hard 是可选的（v0.3.0 起叫「谁找都不回」，以前叫「硬睡」），说明里两档都写了", wm)
 check(hd.DEFAULTS.get("wake_mode") == "soft" and hasattr(hd.Holds, "soft") and hd.Holds({}).soft() and not hd.Holds({}, conf={"wake_mode": "hard"}).soft(),
       "（v0.1.1）代码里的默认也是有人找就醒；填 hard 才是硬睡")
 
@@ -87,7 +91,7 @@ OLD_KEYS = {
              "quiet_min": "int", "ignore_min": "int", "nosticker_min": "int", "stated_max_min": "int"},
     "wake": {"mode": "string", "admin_ats": "int", "people": "int", "window_min": "int", "private_msgs": "int", "floor_min": "int"},
 }
-COMMON = ["basic.enabled", "basic.groups", "basic.private", "extract.provider_id", "tasks.enable", "hold.enable"]
+COMMON = ["basic.groups", "basic.private", "extract.provider_id", "tasks.enable", "hold.enable"]  # 十.3：「开启」收进了高级项
 MISSING = object()
 TYPE_DEFAULT = {"bool": False, "int": 0, "float": 0.0, "string": "", "text": "", "list": [], "object": {}}  # 跟 AstrBot 的 DEFAULT_VALUE_MAP 一样
 
@@ -125,26 +129,43 @@ def walk(items, path, visible, adv):
                 vis = False
             elif not same(dv, cv):
                 vis = False
-            a = a or ck_.split(".")[0] == ADV
+            a = a or ck_.split(".")[0] in UI
         nodes.append((p, v, vis, a))
         if v.get("type") == "object":
             walk(v.get("items") or {}, p + ".", vis, a)
 
 
 walk(schema, "", True, False)
-leaves = [(p, v, vis, a) for p, v, vis, a in nodes if v.get("type") != "object" and p.rsplit(".", 1)[-1] != ADV]
+leaves = [(p, v, vis, a) for p, v, vis, a in nodes if v.get("type") != "object" and p.rsplit(".", 1)[-1] not in UI]
 shown = [p for p, v, vis, a in leaves if vis]
 check(not cond_bad, "condition 里比的键都在同一层（AstrBot 只在同一层找，找不到就永远不显示）", cond_bad)
-check(shown == COMMON and len(shown) <= 8, f"新手默认只看得到 {len(shown)} 项（≤ 8，不算「显示高级项」）：总开关、只在这些群、私聊、抽取模型、两块的开关", shown)
+check(shown == COMMON and len(shown) <= 8, f"新手默认只看得到 {len(shown)} 项（≤ 8，不算「显示高级项」「还要调别的」）：只在这些群、私聊、认它答应了什么的模型、两块的开关", shown)
 odd = [p for p, v, vis, a in leaves if not vis and not a]
-check(not odd, "每一项都归了类：要么默认就看得到（常用），要么挂在「显示高级项」下面（高级）", odd)
-adv_ok = isinstance(schema.get(ADV), dict) and list(schema).index(ADV) == list(schema).index("hold") + 1 \
-    and schema["wake"].get("condition") == {ADV: True} and schema["wake"].get("collapsed") is True \
-    and all(ADV in schema[g]["items"] for g in ("basic", "extract", "tasks", "hold")) and ADV not in schema["wake"]["items"]
-check(adv_ok, "最外层的「显示全部分组」放在约束和叫醒之间；叫醒整组挂它（4.30 上还折起来）；另外四组各有一个「显示这一组的高级项」")
+check(not odd, "每一项都归了类：要么默认就看得到（常用），要么挂在「显示高级项」/「还要调别的」下面（高级）", odd)
+ss = schema.get(SEC) or {}
+top = list(schema)
+check(ss.get("type") == "string" and ss.get("default") == "none" and ss.get("options") == ["none", "wake"] and (ss.get("labels") or [])[:1] == ["不调"]
+      and len(ss.get("labels") or []) == 2 and ss.get("labels")[1].startswith("叫醒") and ss.get("description") == "还要调别的"
+      and ss.get("hint", "").startswith("选哪块就只显示哪块；不调 = 收起来，改过的照样生效。")
+      and top.index(SEC) == top.index("hold") + 1 and top.index(ADV) == top.index(SEC) + 1 and top.index("wake") == top.index(ADV) + 1,
+      "（十.3）最外层「还要调别的」下拉框 show_section：string、默认 none、选项 不调 / 叫醒，放在「说了去睡」那组和「叫醒」那组之间", ss)
+check(schema["wake"].get("condition") == {SEC: "wake"} and "collapsed" not in schema["wake"]
+      and schema[ADV].get("invisible") is True and schema[ADV].get("type") == "bool" and schema[ADV].get("default") is False,
+      "「叫醒」整组挂 show_section=wake（选了就直接摊开，去掉 collapsed）；老的「显示全部分组」留着键、invisible", (schema["wake"].get("condition"), schema[ADV]))
+check(all(ADV in schema[g]["items"] and schema[g]["items"][ADV].get("description") == "显示高级项" for g in ("basic", "extract", "tasks", "hold"))
+      and ADV not in schema["wake"]["items"], "另外四组各有一个组里的开关，改名「显示高级项」（键还是 show_advanced）")
 sa = [v for p, v, vis, a in nodes if p.rsplit(".", 1)[-1] == ADV]
 check(len(sa) == 5 and all(v.get("type") == "bool" and v.get("default") is False and "关着只是收起来" in v.get("hint", "") for v in sa),
-      "5 个「显示高级项」都是开关、默认关，说明写着「关着只是收起来」（改过的照样生效）")
+      "5 个「显示高级项」（四组各一个 + 老的最外层那个）都是开关、默认关，说明写着「关着只是收起来」（改过的照样生效）")
+en_ = schema["basic"]["items"]["enabled"]
+check(en_.get("condition") == {ADV: True} and not en_.get("obvious_hint") and "停用" in en_.get("hint", "") and list(schema["basic"]["items"])[0] == "enabled",
+      "（十.3）「开启 鱼力max · 说到做到」收进「总开关和范围」的高级项（位置不动），说明写着也可以在插件列表里停用", en_)
+inv = sorted(p for p, v, vis, a in nodes if v.get("invisible"))
+check(inv == ["basic.price_hit", "basic.price_miss", "basic.price_out", ADV],
+      "（十.3）不在配置页显示的：价格三项、老的「显示全部分组」（键留着、值照样生效）；时区那一项没藏（老用户升级前清空过的要靠它改）", inv)
+check(all("100" in schema[g]["items"][k]["hint"] and "没另选模型时" in schema[g]["items"][k]["hint"]
+          for g, k in (("extract", "daily_max"), ("tasks", "speak_daily_max"), ("extract", "provider_id"))),
+      "「没另选模型时最多 100 次 / 句」写在说明里（十一.7：藏着的规则写明）")
 hard = {k: W[k].get("condition") for k in ("admin_ats", "people", "window_min", "private_msgs")}
 check(all(c == {"mode": "hard"} for c in hard.values()) and "condition" not in W["mode"] and "condition" not in W["floor_min"],
       "只在硬睡档用的 4 项挂在「硬睡」下面（默认档看不到）；两档都用的照常显示", hard)
@@ -153,12 +174,18 @@ check(obv == ["basic", "extract.provider_id"] and len(obv) <= 3, "‼️ 只有�
 check(all(v.get("hint") for p, v, vis, a in nodes if v.get("obvious_hint")), "写了 obvious_hint 的都配着 hint（不然 WebUI 不显示 ‼️）")
 ph = schema["extract"]["items"]["provider_id"]
 check(ph["hint"].startswith("最该选的一项：") and "留空" in ph["hint"] and "对话模型" in ph["hint"] and "贵" in ph["hint"]
-      and "便宜" in ph["description"] and ph.get("_special") == "select_provider",
-      "抽取模型：hint 开头「最该选的一项」、写明留空 = 用对话模型（往往最贵）；描述带「选个便宜的」", ph)
+      and "便宜" in ph["description"] and ph.get("_special") == "select_provider" and ph["description"].startswith("认它答应了什么"),
+      "认它答应了什么的模型：hint 开头「最该选的一项」、写明留空 = 用对话模型（往往最贵）；描述带「选个便宜的」", ph)
 check(schema["basic"].get("obvious_hint") and "第一次用" in schema["basic"].get("hint", "") and "体检" in schema["basic"]["hint"],
       "「第一次用」写在第一组的说明里（不用假字段）", schema["basic"].get("hint"))
-long_hints = [(p, len(v.get("hint") or "")) for p, v, vis, a in nodes if len(v.get("hint") or "") > 120]
-check(not long_hints, "每条 hint ≤ 120 字（细节、原理写 README）", long_hints)
+long_hints = [(p, len(v.get("hint") or "")) for p, v, vis, a in nodes if len(v.get("hint") or "") > 80]
+check(not long_hints, "（十一.7）每条 hint ≤ 80 字（超过的拆短；细节、原理写 docs）", long_hints)
+coined = [p for p, v, vis, a in nodes for t in [v.get("description"), v.get("hint")] + list(v.get("labels") or []) + list(v.get("subtitles") or [])
+          if t and ("硬睡" in str(t) or "没改过就按" in str(t))]
+check(not coined, "（十.4 / 十一.7）配置页不写自造词「硬睡」（叫「谁找都不回」）、不写藏着的规则「没改过就按 100 算」（写「没另选模型时最多 100 次」）", coined)
+check("硬睡" not in schema["basic"]["items"]["private"]["hint"] and "叫醒" not in schema["basic"]["items"]["private"]["hint"]
+      and "定时任务" not in schema["tasks"]["items"]["enable"]["hint"] and "30 分钟" not in schema["tasks"]["items"]["promise_enable"]["hint"],
+      "（调研说到做到第 4 条）「私聊里也管」不再引用「叫醒」组；「开启到点的事」不再讲让给 AstrBot 定时任务（只留在那一项）；「没说时间的答应」不写 30 分钟 / 90 分钟 / 3 次 / 3 天")
 VER = re.compile(r"(?i)\d+\.\d+\.\d+|v\d+(?:\.\d+)+")  # 「0.1.1」「v0.3」（不用 \b：中文紧挨着时没有词边界）
 vers = [p for p, v, vis, a in nodes for t in [v.get("description"), v.get("hint")] + list(v.get("labels") or []) + list(v.get("subtitles") or [])
         if t and VER.search(str(t))]
@@ -176,9 +203,11 @@ check(all(schema[g]["items"][k]["default"] == dv and schema[g]["items"][k].get("
       and schema["basic"]["items"]["tz"]["default"] == "" and schema["basic"]["items"]["group_admin_rights"].get("condition") == {ADV: True},
       "花费的三个上限（抽取每天 300 / 每个对话每小时 30、到点那句每天 200）在高级里；时区默认留空 = 跟 AstrBot")
 yf = schema["tasks"]["items"].get("yield_to_future_task") or {}
-check(yf.get("type") == "bool" and yf.get("default") is True and yf.get("condition") == {ADV: True} and "future_task" in yf.get("hint", "")
+check(yf.get("type") == "bool" and yf.get("default") is True and yf.get("condition") == {ADV: True} and "定时任务" in yf.get("hint", "")
+      and "这一轮" in yf.get("description", "") and "不调模型" in yf.get("hint", "") and "可能漏" in yf.get("hint", "") and "两边都记" in yf.get("hint", "") and "同一时间" not in yf.get("hint", "")
       and list(schema["tasks"]["items"])[-1] == "yield_to_future_task",
-      "（promise-02）新开关「AstrBot 自带的定时任务定了的，不再记一遍」：默认开（让路）、在高级里、排在到点那组最后（老键位置不动）", yf)
+      "（promise-02；v0.3.0 Mario 定的）「AstrBot 的定时任务这一轮定了，这一轮就不记」：默认开、在高级里、排在到点那组最后（老键位置不动）；"
+      "说明写着不调模型认、同一轮另外答应的可能漏、关掉 = 不让（两边都记，跟老版本里关掉一样）", yf)
 bo = schema["hold"]["items"].get("block_others_proactive") or {}
 check(bo.get("type") == "bool" and bo.get("default") is True and bo.get("condition") == {ADV: True} and hd.DEFAULTS.get("block_others_proactive") is True
       and "定时任务照发" in bo.get("hint", "") and "不算叫醒" in bo.get("hint", "") and list(schema["hold"]["items"])[-1] == "block_others_proactive",
@@ -186,7 +215,7 @@ check(bo.get("type") == "bool" and bo.get("default") is True and bo.get("conditi
 HI = list(schema["hold"]["items"])
 ins, sam = schema["hold"]["items"].get("instant") or {}, W.get("soft_awake_min") or {}
 check(ins.get("type") == "bool" and ins.get("default") is True and ins.get("condition") == {ADV: True} and hd.DEFAULTS.get("instant") is True
-      and "instant" in HI and HI.index("instant") == len(HI) - 2 and "抽取" in ins.get("hint", ""),
+      and "instant" in HI and HI.index("instant") == len(HI) - 2 and "认" in ins.get("hint", ""),
       "（第 6 批 promise-05）新开关「说完「我去睡了」马上就算」：默认开、在高级里、排在老键后面（约束那组倒数第二，最后一项还是上一批的）", ins)
 check(sam.get("type") == "int" and sam.get("default") == 10 == hd.DEFAULTS.get("wake_soft_awake_min") and sam.get("condition") == {"mode": "soft"}
       and list(W)[-1] == "soft_awake_min" and "填 0" in sam.get("hint", "") and "接着睡" in sam.get("hint", ""),
@@ -199,7 +228,7 @@ bad7 = [k for k, (ty, dv) in NEW7.items()
 check(not bad7 and TI[-4:] == ["min_interval_min", "interval_night_skip", "risk_pause_min", "yield_to_future_task"]
       and tb.DEFAULTS.get("min_interval_min") == 30 and tb.DEFAULTS.get("interval_night_skip") is True
       and "60 分钟" in schema["tasks"]["items"]["min_interval_min"]["hint"] and "填 0" in schema["tasks"]["items"]["risk_pause_min"]["hint"]
-      and "1200" in schema["tasks"]["items"]["risk_pause_min"]["hint"],
+      and "retcode" not in schema["tasks"]["items"]["risk_pause_min"]["hint"],
       "（第 7 批 promise-04 / 09）新项：每隔多久的最短间隔（默认 30，写明群里至少 60）、夜里顺延（默认开）、风控暂停多久（默认 120，"
       "填 0 = 不暂停）—— 都在高级里、排在老键后面（到点那组最后一项还是上一批的），代码默认值一样", (bad7, TI[-4:]))
 sph = schema["tasks"]["items"]["speak_provider_id"]["hint"]
@@ -224,8 +253,9 @@ check(meta.get("name") == "astrbot_plugin_fatfish_promise", "name")
 check(meta.get("display_name") == "鱼力max · 说到做到", "display_name")
 desc = meta.get("desc", "")
 first = desc.split("。")[0]
-check(len(first) <= 40 and "让路" in desc and "细节和配置见 README" not in desc and not VER_IN_TEXT.search(desc),
-      f"desc：第一句讲效果（{len(first)} 字，≤ 40）、写了一起装会让路、不写「细节和配置见 README」、不写版本号", desc)
+check(len(first) <= 40 and "一起装" in desc and "让路" not in desc and "AstrBot 自带的定时任务" in desc and "细节和配置见 README" not in desc
+      and not VER_IN_TEXT.search(desc),
+      f"desc：第一句讲效果（{len(first)} 字，≤ 40）、写了跟 AstrBot 定时任务 / 鱼力max 其他插件一起装（不用「让路」这个词）、不写「细节和配置见 README」、不写版本号", desc)
 sd = meta.get("short_desc", "")
 check(0 < len(sd) <= 30 and not VER_IN_TEXT.search(sd), f"short_desc {len(sd)} 字（≤ 30），不写版本号", sd)
 check(re.fullmatch(r"v\d+\.\d+\.\d+", VER) and meta.get("author") == "Vegra85" and meta.get("license") == "MIT", "版本号写成 vX.Y.Z / 作者 / 许可", VER)
@@ -248,7 +278,21 @@ top = cl.split("\n## ")[1] if "\n## " in cl else ""
 check("一句话：" in top and "**升级须知**" in top and top.find("**升级须知**") < top.find("- **")
       and ("**修了**" not in top or "（promise-" in top) and "{{" not in cl,
       "这一版那节：一句话、升级须知在最前、有「修了」就带差距清单编号、没有没填的占位符")
-check(len(heads) == len(set(h[0] for h in heads)) and ("v0.1.0", "2026-11-08") in heads, "老的几节都留着（v0.1.0 起），版本号不重复", heads)
+check(len(heads) == len(set(h[0] for h in heads)) and len(heads) <= 3
+      and cl.rstrip().splitlines()[-1].endswith("https://github.com/Vegra85/astrbot_plugin_fatfish_promise/blob/main/docs/CHANGELOG_更早.md"),
+      f"（十.5）CHANGELOG 只留最近 3 个版本（{len(heads)} 个），末尾一行完整地址指向 docs/CHANGELOG_更早.md", heads)
+older = (d / "docs" / "CHANGELOG_更早.md").read_text(encoding="utf-8") if (d / "docs" / "CHANGELOG_更早.md").is_file() else ""
+oheads = re.findall(r"(?m)^## (v\d+\.\d+\.\d+)（(\d{4}-\d{2}-\d{2})）$", older)
+check(("v0.1.0", "2026-11-08") in oheads and not {h[0] for h in heads} & {h[0] for h in oheads} and not re.search(r"\d{6,}", older),
+      "更早的版本（v0.1.0 起）都在 docs/CHANGELOG_更早.md，跟 CHANGELOG 不重复、没有长数字", oheads)
+if top.startswith("v0.3"):
+    u0 = top.find("**升级须知**")
+    u1 = top.find("\n\n- **", top.find("\n\n- **", u0) + 1)  # 升级须知那一段（到第二个空行前：后面是这一版的各块）
+    up = top[u0:u1] if u0 >= 0 and u1 > u0 else top
+    check(all(w in up for w in ("面板改版", "「体检」「花费」「哪里不对」三个页签没了", "体检明细", "花了多少", "还要调别的", "显示高级项", "价格",
+                                "不在配置页显示", "同一轮里它嘴上另外答应的第二件事可能漏", "定时任务")),
+          "v0.3.0 的升级须知写清（十.8）：默认行为变了（这一轮交给 AstrBot、第二件事可能漏）、面板改版（三个页签没了、在哪看）、"
+          "「显示全部分组」换成「还要调别的」、「开启」收进高级项、哪些项不在配置页显示了", up[:300])
 check(not (d / "requirements.txt").exists(), "不要第三方库（没有 requirements.txt）")
 
 print("\n[2b i18n（统一做法四.1、六.3）：zh-CN / en-US，外加只写面板标题的 ja-JP / ru-RU]")
@@ -302,9 +346,9 @@ def en_node(path):
     return cur if isinstance(cur, dict) else {}
 
 
-need = COMMON + [p for p, v, vis, a in nodes if p.rsplit(".", 1)[-1] == ADV]
+need = COMMON + [p for p, v, vis, a in nodes if p.rsplit(".", 1)[-1] in UI]
 check(all(en_node(p).get("description") for p in need) and all(en_node(g).get("description") for g in ("basic", "extract", "tasks", "hold")),
-      f"en-US 翻了新手默认看得到的 {len(COMMON)} 项、{len(need) - len(COMMON)} 个「显示高级项」和看得到的四个分组（高级项先不翻）",
+      f"en-US 翻了新手默认看得到的 {len(COMMON)} 项、{len(need) - len(COMMON)} 个「显示高级项」/「还要调别的」和看得到的四个分组（高级项先不翻）",
       [p for p in need if not en_node(p).get("description")])
 ga = (d / ".gitattributes").read_text(encoding="utf-8") if (d / ".gitattributes").is_file() else ""
 check(all(re.search(rf"(?m)^{re.escape(x)}\s+export-ignore\s*$", ga) for x in ("tests/", ".github/", "docs/")) and "* text=auto" in ga,
@@ -313,12 +357,19 @@ ci = (d / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8") if (
 check(ci.startswith("# 鱼力max 插件统一 CI") and all(re.search(rf"(?m)^  {j}:$", ci) for j in ("contract", "unit", "e2e", "family")),
       ".github/workflows/test.yml 是鱼力max 统一的那份（契约检查、单测、e2e、family 四个任务）")
 
-print("\n[3 README（统一做法六.1）：第一屏 一句话 → 效果对比 → 3 步上手 → 常见问题；后面按模板的顺序；表跟代码是同一份]")
+print("\n[3 README（统一做法六.1、十.5）：第一屏 一句话 → 效果对比 → 单装提示 → 3 步上手 → 常见问题 → 常用配置 → 反馈；别的在 docs/详细说明.md]")
 from core import checkup as ck  # noqa: E402
 from core import yields as yd  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import readme_tables as rt  # noqa: E402
+
+FK = rt.mount_where(ck, d)  # （v0.3.0）README「常见问题」那张表的「去哪改」用 fishkit 1.3.0 的位置表（跟 main.py 导入时挂的一样）
+
 rd = (d / "README.md").read_text(encoding="utf-8")
 rl = rd.splitlines()
+DOC = (d / "docs" / "详细说明.md").read_text(encoding="utf-8") if (d / "docs" / "详细说明.md").is_file() else ""
+REPO = "https://github.com/Vegra85/astrbot_plugin_fatfish_promise"
 
 
 def sections(text):
@@ -338,10 +389,16 @@ def sections(text):
 
 SECS = sections(rd)
 TITLES = [t for t, _ in SECS]
+DSECS = sections(DOC)
+DTITLES = [t for t, _ in DSECS]
 
 
 def sec(prefix):
     return next((body for t, body in SECS if t.startswith(prefix)), "")
+
+
+def dsec(prefix):
+    return next((body for t, body in DSECS if t.startswith(prefix)), "")
 
 
 check(rd.startswith("# 鱼力max · 说到做到\n\n**"), "标题，下面第一行就是加粗的一句话")
@@ -349,56 +406,87 @@ one = re.match(r"\*\*(.+?)\*\*$", rl[2] if len(rl) > 2 else "")
 check(one and len(one.group(1)) <= 40, f"一句话：装了以后群里会发生什么（{len(one.group(1)) if one else '?'} 字，≤ 40）", rl[2:3])
 lead = rd[: rd.find("\n## ")]
 check("| 没装 | 装了 |" in lead and len([x for x in lead.splitlines() if x.startswith("| ")]) >= 4, "一句话下面是「没装 / 装了」对比表（三行）")
-screen = rd[: rd.find('<a id="how"></a>')]  # 第一屏：开头到「常见问题」为止
-check(TITLES[:2] == ["3 步上手", "常见问题（症状 → 先看什么 → 改哪项）"], "第一屏两节：3 步上手、常见问题", TITLES[:2])
+check("现在没有会让它主动开口的东西" in lead and "「我去睡了」这一套基本看不出变化" in lead and "AstrBot 自带的定时任务" in lead and "不会提醒两次" in lead,
+      "第一屏写明（十.4、十.7）：单独装时「我去睡了」看不出变化（跟体检那条提示同一句话）、跟 AstrBot 自带的定时任务一起用不会提醒两次", lead[-400:])
+check(TITLES == ["3 步上手", "常见问题（症状 → 先看什么 → 改哪项）", "常用配置", "反馈"],
+      "（十.5）README 只有四节：3 步上手、常见问题、常用配置、反馈（AstrBot 的插件详情页会把 README 全文显示出来）", TITLES)
+check(len(rl) <= 80, f"README {len(rl)} 行（≤ 80：以前 300 多行）")
+screen = rd[: rd.find('<a id="config"></a>')]  # 第一屏：开头到「常见问题」为止
 check(not VER_IN_TEXT.search(screen) and "试用版" not in screen and "九颗" not in screen and "系列" not in screen,
-      "第一屏不写版本号、「试用版」、系列介绍（系列挪到文末）", VER_IN_TEXT.findall(screen))
+      "第一屏不写版本号、「试用版」、系列介绍（系列挪到 docs）", VER_IN_TEXT.findall(screen))
 st = sec("3 步上手")
-check(all(f"{i}. **{w}**" in st for i, w in ((1, "装"), (2, "填"), (3, "体检"))) and "/说到做到 体检" in st and "「抽取用哪个模型（选个便宜的）」" in st
-      and "显示高级项" in st, "3 步上手：装 → 填（选个便宜的抽取模型）→ 发「/说到做到 体检」；其余收在「显示高级项」里")
+check(all(f"{i}. **{w}**" in st for i, w in ((1, "装"), (2, "填"), (3, "体检"))) and "/说到做到 体检" in st
+      and f"「{schema['extract']['items']['provider_id']['description']}」" in st and "显示高级项" in st and "还要调别的" in st and "提示" in st,
+      "3 步上手：装 → 填（选个便宜的模型，写配置里的原名）→ 发「/说到做到 体检」；其余收在「显示高级项」「还要调别的」里")
 faq = sec("常见问题")
-check(ck.faq_md(schema) in faq, "「常见问题」那张表就是 core/checkup.faq_md()（跟面板「哪里不对」、体检同一份；改了 FAQ 或配置的中文名要重新生成）",
+check(ck.faq_md(schema) in faq, "「常见问题」那张表就是 core/checkup.faq_md()（跟体检里每一项下面带的那条同一份；改了 FAQ 或配置的中文名要重新生成）",
       "README 里的表跟 faq_md() 对不上")
 frows = [x for x in faq.splitlines() if x.startswith("| ") and not x.startswith("| 症状")]
 check(frows and frows[0].startswith("| 装了没反应") and "体检" in frows[-1] and 4 <= len(frows) <= 12,
       f"常见问题 {len(frows)} 行：第一行「装了没反应」，最后一行指向体检", [x[:20] for x in frows])
-check(all(r["symptom"] in faq for r in ck.faq_rows(schema)), "面板「哪里不对」里的每个症状 README 里都有")
-ORDER = ["3 步上手", "常见问题", "它具体做什么", "花多少钱", "和别的插件一起装", "配置", "指令", "面板", "隐私", "已知限制", "给别的插件用的接口", "测试",
-         "鱼力max 系列", "反馈"]
-pos = [next((i for i, t in enumerate(TITLES) if t.startswith(x)), -1) for x in ORDER]
-check(all(p >= 0 for p in pos) and pos == sorted(pos) and len(TITLES) == len(ORDER), "章节照模板的顺序（统一做法六.1）", list(zip(ORDER, pos)))
+check(all(f"| {e['symptom']} |" in faq for e in ck.FAQ), "体检里带的常见问题（faq.q）都在 README「常见问题」那张表里、一字不差")
 hl = [i for i, x in enumerate(rl) if x.startswith("## ")]
 check(hl and all(re.fullmatch(r'<a id="[a-z0-9-]+"></a>', rl[i - 1]) for i in hl), "每个二级标题上面都有 <a id>（市场页的标题没有锚点）",
       [rl[i] for i in hl if not re.fullmatch(r'<a id="[a-z0-9-]+"></a>', rl[i - 1])])
-co = sec("和别的插件一起装")
-check(yd.md() in co, "「和别的插件一起装」那张表就是 core/yields.md()（跟体检、面板的让路表同一份；改了让路表要重新生成）", "README 里的表跟 yields.md() 对不上")
+cfg_r = sec("常用配置")
+rows_ = re.findall(r"^\| (.+?)（`([a-z_.]+)`(?: / `[a-z_.]+`)*） \|", cfg_r, re.M)
+check([k for _, k in rows_] == COMMON + ["basic.show_advanced", SEC]
+      and all(_d == schema[k.split(".")[0]]["items"][k.split(".")[1]]["description"] for _d, k in rows_[:len(COMMON)])
+      and rows_[-1][0] == schema[SEC]["description"],
+      f"「常用配置」列的就是默认露出来的 {len(COMMON)} 项（中文名一字不差）+「显示高级项」+「还要调别的」", rows_)
+check("显示高级项" in cfg_r and "开启 鱼力max · 说到做到" in cfg_r and "价格" in cfg_r and "照样生效" in cfg_r and "停用" in cfg_r
+      and "yield_to_future_task" in cfg_r and f"{REPO}/blob/main/docs/详细说明.md" in cfg_r,
+      "「常用配置」写了：其余（含「开启」）收在「显示高级项」里、价格不在配置页显示了、这一轮交给 AstrBot 那个开关在哪；一行完整地址指向 docs/详细说明.md")
+bad_words = [w for w in ("让路", "兜底", "熔断", "攒一攒", "尾巴含糊", "观望", "收尾冷却", "约束", "抽取", "到点那句") if w in rd]
+check(not bad_words, "README 里没有词表里要换掉的自造词（十.4：让路、熔断、约束、抽取、到点那句……）", bad_words)
+
+print("\n[3b docs/详细说明.md：README 挪出来的那些 —— 章节顺序、锚点、同类插件表、配置全表、指令、接口、测试]")
+ORDER = ["它具体做什么", "花多少钱", "和别的插件一起装", "配置", "指令", "面板", "隐私", "已知限制", "给别的插件用的接口", "测试", "鱼力max 系列"]
+pos = [next((i for i, t in enumerate(DTITLES) if t.startswith(x)), -1) for x in ORDER]
+check(DOC and all(p_ >= 0 for p_ in pos) and pos == sorted(pos) and len(DTITLES) == len(ORDER), "docs 的章节照模板的顺序（统一做法六.1）", list(zip(ORDER, pos)))
+dl = DOC.splitlines()
+dhl = [i for i, x in enumerate(dl) if x.startswith("## ")]
+check(dhl and all(re.fullmatch(r'<a id="[a-z0-9-]+"></a>', dl[i - 1]) for i in dhl), "docs 每个二级标题上面都有 <a id>")
+ids, dids = re.findall(r'<a id="([a-z0-9-]+)"></a>', rd), re.findall(r'<a id="([a-z0-9-]+)"></a>', DOC)
+check(len(ids) == len(set(ids)) and len(dids) == len(set(dids)), "锚点不重名（README、docs 各自算）", (ids, dids))
+check(REPO in DOC.splitlines()[2], "docs 开头一行写着 README 在哪（完整地址）")
+co = dsec("和别的插件一起装")
+check(yd.md() in co, "「和别的插件一起装」那张表就是 core/yields.md()（跟体检「同类插件」同一份；改了表要重新生成）", "docs 里的表跟 yields.md() 对不上")
+check("AstrBot 自带的定时任务另有 N 件" in co and "主动型能力" in co and "主动型 Agent" not in co,
+      "和别的插件一起装：写了 AstrBot 自带的定时任务跟本插件的关系（WebUI 上叫「主动型能力」）、面板那一行")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import readme_tables as rt  # noqa: E402
 
-check(rt.render(rd, rt.tables(d)) == rd and rt.render(rd.replace("\n", "\r\n"), rt.tables(d)) == rd.replace("\n", "\r\n"),
-      "tests/readme_tables.py --write 重新生成两张表以后 README 一个字不变（\\n、\\r\\n 两种换行都一样；对不上就跑一次它）")
-cfg = sec("配置")
+new_tables = rt.tables(d)
+check(rt.render(rd, new_tables) == rd and rt.render(DOC, new_tables) == DOC and rt.render(rd.replace("\n", "\r\n"), new_tables) == rd.replace("\n", "\r\n"),
+      "tests/readme_tables.py --write 重新生成两张表以后 README、docs 一个字不变（\\n、\\r\\n 两种换行都一样；对不上就跑一次它）")
+cfg = dsec("配置")
 common_part, adv_part = (cfg.split("### 高级", 1) + [""])[:2]
 allkeys = [f"{g}.{k}" for g, v in schema.items() if v.get("type") == "object" for k in v["items"]] + [g for g, v in schema.items() if v.get("type") != "object"]
-check(not [k for k in allkeys if f"`{k}`" not in cfg], f"配置一节写了全部 {len(allkeys)} 项（每项写着键名）", [k for k in allkeys if f"`{k}`" not in cfg])
+check(not [k for k in allkeys if f"`{k}`" not in cfg], f"docs 配置一节写了全部 {len(allkeys)} 项（每项写着键名）", [k for k in allkeys if f"`{k}`" not in cfg])
 check(all(f"`{k}`" in common_part for k in COMMON) and not [k for k in COMMON if f"`{k}`" in adv_part]
-      and not [k for k in allkeys if k not in COMMON and k.rsplit(".", 1)[-1] != ADV and f"`{k}`" in common_part],
-      "「常用」那张表就是新手默认看得到的那几项（加上「显示高级项」）；别的都在「高级」里")
-cmd_sec = sec("指令")
+      and not [k for k in allkeys if k not in COMMON and k.rsplit(".", 1)[-1] not in UI and f"`{k}`" in common_part],
+      "「常用」那张表就是新手默认看得到的那几项（加上「显示高级项」「还要调别的」）；别的都在「高级」里（「开启」也在高级里）")
+check("不在配置页显示" in cfg and "invisible" in cfg, "配置表写明价格三项不在配置页显示（改过的照样生效）")
+cmd_sec = dsec("指令")
 check(all(f"`/说到做到{x}" in cmd_sec for x in ("`", " 取消", " 全部", " 叫醒", " 体检", " 试")), "指令一节：看、取消、全部、叫醒、体检、试（预览）都在")
-api_sec = sec("给别的插件用的接口")
+api_sec = dsec("给别的插件用的接口")
 API_NAMES = ("away", "fishkit_status", "heard", "fishkit_heard")  # 第 5 节另外对 main.py 里的签名
-check('get_registered_star("astrbot_plugin_fatfish_promise")' in api_sec and all(f"`{n}(" in api_sec for n in API_NAMES),
-      "给别的插件用的接口：四个公开方法都写了签名", API_NAMES)
-ts = sec("测试")
+check('get_registered_star("astrbot_plugin_fatfish_promise")' in api_sec and all(f"`{n}(" in api_sec for n in API_NAMES)
+      and "cron_manager.list_jobs" in api_sec, "给别的插件用的接口：四个公开方法都写了签名；写了它会去读 AstrBot 的未来任务", API_NAMES)
+pn = dsec("面板")
+check("体检明细" in pn and "接下来要提醒的" in pn and "花了多少" in pn and "fishkit_panel.js" in pn and "AstrBot 自带的定时任务另有 N 件" in pn
+      and "「体检」「花费」「哪里不对」三个页签" in pn and "这一阵" in pn and "去改" in pn and "WebUI 左侧「扩展功能」→「说到做到面板」" in pn,
+      "面板一节写的是新面板（体检明细带「去改」、这一阵、接下来要提醒的、花了多少；共用的外壳；面板在 WebUI 左侧「扩展功能」），写明三个页签没了")
+ts = dsec("测试")
 check("4.29.4" in ts and "4.30.0b2" in ts and "3.10～3.12" in ts and ".github/workflows/test.yml" in ts, "测试一节：CI 跑 4.29.4 / 4.30.0b2、Python 3.10～3.12")
-check(not re.search(r"\d+\.\d+\.\d+\s*试用版", rd), "README 不写「x.y.z 试用版」（版本号只在 metadata / main.py / CHANGELOG 三处）")
+check(not re.search(r"\d+\.\d+\.\d+\s*试用版", rd + DOC), "README / docs 不写「x.y.z 试用版」（版本号只在 metadata / main.py / CHANGELOG 三处）")
 GH = "https://github.com/Vegra85/"
-check(not re.search(rf"!\[[^\]]*\]\((?!{re.escape(GH)})[^)]+\)", rd), "图只用作者自己仓库 …/raw/… 的完整地址（WebUI 读本地 README，相对路径显示不出来）")
+check(not re.search(rf"!\[[^\]]*\]\((?!{re.escape(GH)})[^)]+\)", rd + DOC), "图只用作者自己仓库 …/raw/… 的完整地址（WebUI 读本地 README，相对路径显示不出来）")
 fb = sec("反馈")
-check("743856783" in fb and "743856783" not in rd.replace(fb, ""), "作者定的公开反馈群号只放在「反馈」一节")
+check("743856783" in fb and "743856783" not in rd.replace(fb, "") and "743856783" not in DOC, "作者定的公开反馈群号只放在 README「反馈」一节")
 check("抹掉" not in rd and "不用自己抹" in rd, "不再让人报问题前自己把 QQ 号抹掉（日志、体检、面板默认打码）")
-check("{{" not in rd and "}}" not in rd, "README 里没有没填的占位符")
+check("{{" not in rd and "}}" not in rd and "{{" not in DOC, "README / docs 里没有没填的占位符")
 
 print("\n[4 Python 3.10 / core 不依赖 AstrBot]")
 pys = sorted(p for p in d.rglob("*.py") if "__pycache__" not in p.parts)
@@ -444,6 +532,13 @@ for node in ast.walk(tree):
             body = [b for b in node.body if not (isinstance(b, ast.Expr) and isinstance(getattr(b, "value", None), ast.Constant))]
             hooks.append((node.name, bool(body) and isinstance(body[0], ast.Try)))
 check(hooks and all(ok for _, ok in hooks), f"每个钩子（现在 {len(hooks)} 个，不数个数）的整个身子都包在 try 里（出错只记日志，不冒到 AstrBot）", hooks)
+docs_bad = []
+for node in ast.walk(tree):
+    if isinstance(node, ast.AsyncFunctionDef) and any(ast.unparse(x).startswith("filter.") for x in node.decorator_list):
+        ds = ast.get_docstring(node) or ""
+        if not ds or "\n" in ds.strip() or len(ds) > 80 or re.search(r"promise-|复查|第 \d+ 批|统一做法|4\.29|4\.30|\.py|[a-z_]+\(", ds):
+            docs_bad.append((node.name, ds[:60]))
+check(not docs_bad, "（十.4）指令和每个钩子的说明（AstrBot 插件详情页会显示）只留一句给人看的话，开发备注挪成 # 注释", docs_bad)
 check({"gate", "on_req", "on_deco", "after_sent", "on_tool", "on_resp"} <= {n for n, _ in hooks},
       "（promise-C1 / 02）调完工具、模型回完（流式兜底）两个钩子也在", [n for n, _ in hooks])
 check("on_platform_loaded" in {n for n, _ in hooks} and "@filter.on_platform_loaded()" in main_src and "/{PLUGIN_NAME}/doctor" in main_src
@@ -480,12 +575,13 @@ got_api = {n.name: [a.arg for a in n.args.args] for n in ast.walk(tree) if isins
 check(got_api == api, "（第 6 批 promise-C3）给兄弟插件的公开方法都在、是同步的、参数只认 umo（+ text）：away / fishkit_status / heard / fishkit_heard", got_api)
 check("fk.session_persona(" in bridge_src and "async def history(" in bridge_src and "contexts" in bridge_src,
       "（第 5 批 promise-03 / 16）到点那句的人格走 fishkit.session_persona、带最近的聊天（contexts）")
-ops = re.search(r"^PANEL_OPS = \((.*)\)$", main_src, re.M)
+ops = re.search(r"^PANEL_OPS = \((.*?)\)\n", main_src, re.M | re.S)
 check(ops and {x.strip().strip('"') for x in ops.group(1).split(",") if x.strip()}
-      == {"cancel", "done", "end_hold", "end_awake", "edit", "snooze", "pause", "resume", "preview", "risk_clear", "test_clock"}
+      == {"cancel", "done", "end_hold", "end_awake", "edit", "snooze", "pause", "resume", "preview", "risk_clear", "test_clock",
+          "set_conf", "conf_ack", "hold", "unhold"}
       and "op not in PANEL_OPS" in main_src,
-      "（统一做法四.6）面板的写操作有白名单（PANEL_OPS；第 7 批多一个 risk_clear：手动解除 QQ 风控的暂停；第 9 批多一个 end_awake："
-      "临时醒着的「让它回来」），不在里面的一律「不认识的操作」",
+      "（统一做法四.6 / 十一）面板的写操作有白名单（PANEL_OPS；第 7 批多一个 risk_clear：手动解除 QQ 风控的暂停；第 9 批多一个 end_awake："
+      "临时醒着的「叫醒」；v0.3.0 多 set_conf / conf_ack（改白名单里的配置）、hold / unhold（这一阵）），不在里面的一律「不认识的操作」",
       ops.group(1) if ops else None)
 
 

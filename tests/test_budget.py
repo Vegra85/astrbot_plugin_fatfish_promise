@@ -180,7 +180,7 @@ check(len(h.bridge.calls) == 3 and len(rejects(h, "quota")) == 1, "又筛中了 
 check(sum("每日上限" in x for x in LOGS) == 1 and any("不认" in x for x in LOGS), "日志：今天只说一次（说清楚到上限以后这句不认）", LOGS)
 check(h.spend.skipped("extract", h.t).get("quota") == 4, f"今天跳过了几次照样数着（体检用）：{h.spend.skipped('extract', h.t)}")
 v = h.spend.view("extract", 3, h.t, hourly_max=30)
-check(v["used"] == 3 and v["max"] == 3 and v["skipped"].get("quota") == 4 and v["name"] == "抽取", "给面板 / 体检的数：用了几次、上限、跳过了几次", v)
+check(v["used"] == 3 and v["max"] == 3 and v["skipped"].get("quota") == 4 and v["name"] == "认它答应了什么", "给面板 / 体检的数：用了几次、上限、跳过了几次", v)
 
 print("\n[2 同一个对话每小时上限：别的对话照常，过一小时恢复]")
 h = Host({"extract": dict(CHEAP, daily_max=100, per_conv_hour=2)})
@@ -333,7 +333,7 @@ h.bridge.reply = EMPTY
 run(r, said(h))
 by = h.ledger.stats(now=h.t)["by"]["extract"]
 check(by["calls"] == 2 and by["est"] == 1 and by["in"] > 100, "回的是普通字（拿不到 usage）：按字数估，标着「估」", by)
-check("抽取 2 次" in h.ledger.summary(now=h.t, names=SP.NAMES), "账本一句话：今天抽取几次（给面板 / 体检）", h.ledger.summary(now=h.t, names=SP.NAMES))
+check("认它答应了什么 2 次" in h.ledger.summary(now=h.t, names=SP.NAMES), "账本一句话：今天认它答应了什么几次（给面板 / 体检）", h.ledger.summary(now=h.t, names=SP.NAMES))
 
 print("\n[9 账本自己出错：保守起见不调]")
 
@@ -366,7 +366,7 @@ for _ in range(2):
     sp.take("speak", 3, now=h.t, pool=POOL)
     sp.done("speak", True, now=h.t)
 ok, why, cat = sp.take("speak", 3, now=h.t, pool=POOL)
-check(not ok and cat == "quota" and "含预览到点那句" in why, "到点那句 2 次 + 预览 1 次 = 3：到点那句到上限（原因写着含预览）", why)
+check(not ok and cat == "quota" and "含预览提醒的那句话" in why, "提醒那句 2 次 + 预览 1 次 = 3：提醒那句到上限（原因写着含预览）", why)
 ok, why, cat = take_preview(3)
 check(not ok and cat == "quota" and "也算在里面" in why and h.ledger.used("preview", now=h.t) == 1, "预览也不行了：到点那句的总数满了", why)
 ok, _, cat = take_preview(0)
@@ -376,7 +376,7 @@ for _ in range(20):
     h2.spend.take("preview", 20, now=h2.t, under=("speak", 200, POOL))
     h2.spend.done("preview", True, now=h2.t)
 ok, why, cat = h2.spend.take("preview", 20, now=h2.t, under=("speak", 200, POOL))
-check(not ok and cat == "quota" and "预览到点那句今天已经调了 20 次" in why and h2.spend.take("speak", 200, now=h2.t, pool=POOL)[0],
+check(not ok and cat == "quota" and "预览提醒的那句话今天已经调了 20 次" in why and h2.spend.take("speak", 200, now=h2.t, pool=POOL)[0],
       "预览自己每天 20 次用完：不能再预览；到点那句照常（200 里才用了 20）", why)
 h3 = Host()
 for _ in range(5):
@@ -390,7 +390,8 @@ for _ in range(5):
     h4.spend.done("preview", False, now=h4.t)
 check(h4.spend.tripped("preview", h4.t) and not h4.spend.tripped("speak", h4.t) and h4.spend.take("speak", 200, now=h4.t, pool=POOL)[0],
       "预览连着失败 5 次：只停预览，真到点那句不受连累；失败的不算次数", h4.ledger.used("preview", now=h4.t))
-check(SP.NAMES["preview"] == "预览到点那句" and "preview" in SP.AFTER, "账本里的名字：预览到点那句（面板 / 体检显示）")
+check(SP.NAMES == {"extract": "认它答应了什么", "speak": "提醒时说的那句话", "preview": "预览提醒的那句话"} and "preview" in SP.AFTER,
+      "账本里的名字（v0.3.0 换成大白话）：认它答应了什么 / 提醒时说的那句话 / 预览提醒的那句话（面板 / 体检显示）")
 
 shutil.rmtree(TMP, ignore_errors=True)
 ok = sum(1 for c_, _ in RES if c_)

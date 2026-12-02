@@ -11,9 +11,13 @@
     私聊「/说到做到 试 <编号>」两步确认
   G（promise-05）抽取模型对「那我先去睡了」那句故意 500：机器人说完面板马上就有这条约束、没 @ 的话马上被挡；抽取失败了也留着
   H（promise-C2）默认档被 @ 叫醒 → 10 分钟内没 @ 的照常接 → 拨钟过 10 分钟 → 接着睡（没 @ 的又被挡、面板显示接着睡）→
-    再叫醒、面板「让它回来」→ 彻底结束（再过 10 分钟也不接着睡）
+    再叫醒、面板「叫醒」→ 彻底结束（再过 10 分钟也不接着睡）
   E（promise-04）私聊「每两小时提醒我喝水」→ 记成每隔 2 小时；到点发了、夜里那一次顺延到早上 8 点；
     「连续 3 天每天晚上 9 点」第 3 次发完就做完了；群里「每 30 分钟」不记、下一轮告诉模型
+  K（v0.3.0，统一做法十一.8）面板改配置：set_conf 改「认它答应了什么：每天最多调几次模型」→ 插件没重载（开机那一行没再出现、内存里拨的钟还在）、
+    配置文件里是新值、WebUI 读配置的接口（GET /api/v1/plugins/config?plugin_id=…）拿到的也是新值、马上生效；撤销改回去。
+    「这一阵」：这个群先别认答应的事（hold）→ 它答应的真的不记、也不叫模型去认，「/说到做到」第一行下面写着；重载插件以后还在；撤销以后照常记。
+    重复的提醒暂停 1 天（pause days）→ 重载插件以后还暂停着、记着到几点；拨钟过了那个点 → 后台那一圈自己恢复（接着排下一次）
   Z（promise-07）把抽取的每日上限改成 1（WebUI 保存那条路：存盘 + 热重载插件）→ 再答应一件不调抽取、记「到上限了」；
     改成 0 → 一次都不调，「我去睡了」照样按规则马上生效
   最后几条固定（统一做法五.2）：开机日志只有体检的问题行 + 汇总；日志里没有 Traceback；隐私守护 —— 不带 full 的 state / doctor / spend、
@@ -223,11 +227,11 @@ async def main():
         txt = await cmd(GB, LW, "/说到做到 体检", card="群主")
         check(txt.startswith("体检只给群主、群管理员和 AstrBot 管理员看"), "普通成员（名片写「群主」也一样）发「/说到做到 体检」：被拒", txt)
         txt = await cmd(GB, XC, "/说到做到 全部")
-        check("这个群还没做的" in txt and "提醒他交作业" in txt and "阿*" in txt and "约束：睡觉" in txt and "别的群和私聊" not in txt,
-              "群管理员（sender.role=admin）在本群看全部：本群的事和约束（名字打码，不给跨群的入口）", txt)
+        check("这个群还没做的" in txt and "提醒他交作业" in txt and "阿*" in txt and "说了就做到：睡觉" in txt and "别的群和私聊" not in txt,
+              "群管理员（sender.role=admin）在本群看全部：本群的事和它说过的去睡（名字打码，不给跨群的入口）", txt)
         txt = await cmd(GB, XC, "/说到做到 叫醒")
         st = await host.state()
-        check("约束结束了" in txt and not holds_in(st, GB), "群管理员在本群「/说到做到 叫醒」：有效（约束结束了）", txt)
+        check("（去睡 / 少说这类）结束了" in txt and not holds_in(st, GB), "群管理员在本群「/说到做到 叫醒」：有效（它说过的去睡结束了）", txt)
         before = {k: len(v) for k, v in model.calls.items()}
         txt = await cmd(GB, AZ, "/说到做到 体检")
         check("体检（AstrBot" in txt and "只读，没改任何设置" in txt, "群主（sender.role=owner）在本群发「/说到做到 体检」：能看", txt[:300])
@@ -344,7 +348,110 @@ async def main():
         saved = json.loads((host.data_dir / "promise.json").read_text(encoding="utf-8"))
         rec = next((x for x in saved.get("table", {}).get("tasks") or [] if x.get("n") == n), {})
         check(code == 200 and rec and "draft" not in rec, "预览不存草稿（存档里这件没有 draft；取消了也照样记着审计）", sorted(rec)[:30])
-        check(any("预览了到点那句" in x for x in ev_texts(await host.state())), "「最近发生的」里有打码的审计：预览了到点那句（不发）")
+        check(any("预览了提醒那句" in x for x in ev_texts(await host.state())), "「最近发生的」里有打码的审计：预览了提醒那句（不发）")
+
+        # ═════════ K 统一做法十一.8：面板改配置不重载、「这一阵」（先别认答应的事、暂停到某个点）真生效、撤销、重载后还在 ═════════
+        print("\n[K（统一做法十一）面板改配置（set_conf：save_config，不重载插件）、这一阵（先别认答应的事 / 暂停到某个点：真生效、撤销、重载以后还在）]")
+        cfg_file = host.root / "data" / "config" / f"{PNAME}_config.json"
+        n_boot = host.log_text().count("已启用")
+        st0 = await host.state()
+        code, d = await host.action(op="set_conf", key="extract.daily_max", value=77)
+        dd = d.get("data") or {}
+        check(code == 200 and d.get("status") == "ok" and str(dd.get("msg", "")).startswith("改好了：「认它答应了什么：每天最多调几次模型」300 → 77")
+              and dd.get("undo") == {"op": "set_conf", "key": "extract.daily_max", "value": 300},
+              "POST action op=set_conf：改好了（回执写原来是多少、带撤销）", str(d)[:300])
+        await asyncio.sleep(1.5 * fh.SLOW)
+        try:
+            on_disk = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+        except Exception as e:  # noqa: BLE001
+            on_disk = {"err": repr(e)}
+        check((on_disk.get("extract") or {}).get("daily_max") == 77,
+              "配置文件 data/config/<插件名>_config.json 里是新值（AstrBot 自己的 save_config 写的）", {"extract": on_disk.get("extract"), "err": on_disk.get("err")})
+        wc, wd = await host.req("GET", "/api/v1/plugins/config", params={"plugin_id": PNAME})
+        wcfg = ((wd or {}).get("data") or {}).get("config") or {} if isinstance(wd, dict) else {}
+        check(wc == 200 and (wcfg.get("extract") or {}).get("daily_max") == 77,
+              "WebUI 读本插件配置的接口（配置弹窗打开时读的就是它）拿到的也是新值", (wc, str(wd)[:300]))
+        st1 = await host.state()
+        check(host.log_text().count("已启用") == n_boot and st1.get("offset") == st0.get("offset") and st0.get("offset")
+              and ((st1.get("spend") or {}).get("extract") or {}).get("max") == 77,
+              "插件没重载：开机那一行没再出现、内存里拨的钟还在（同一个实例）；新上限马上生效（花费那一路的上限 = 77）",
+              (host.log_text().count("已启用"), n_boot, st0.get("offset"), st1.get("offset"), (st1.get("spend") or {}).get("extract")))
+        check(any("面板里改了配置「认它答应了什么：每天最多调几次模型」：300 → 77" in x for x in host.plugin_lines()), "审计：日志里记了改了什么、原来是多少")
+        code, d = await host.action(**(dd.get("undo") or {}))
+        await asyncio.sleep(1.5 * fh.SLOW)
+        on_disk = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+        check(code == 200 and (on_disk.get("extract") or {}).get("daily_max") == 300, "撤销：改回 300", on_disk.get("extract"))
+
+        st = await host.state()
+        gconv = f"napcat:GroupMessage:{GB}"
+        gref = next((x.get("ref") for x in st.get("seen") or [] if x.get("raw_id") == gconv), None)
+        check(gref and all(x.get("show", "").startswith("群#") for x in st.get("seen") or []),
+              "选群下拉（见过的群）：这个群在里面（只拿 ref 和打码的编号；开着完整号码才带原号）", st.get("seen"))
+        code, d = await host.action(op="hold", kind="noted", scope=gref, hours=2)
+        dd = d.get("data") or {}
+        rows = (dd.get("temp") or {}).get("rows") or []
+        check(code == 200 and str(dd.get("msg", "")).startswith("好了：群#") and "先别认答应的事" in dd.get("msg", "")
+              and rows and rows[0].get("kind") == "noted" and dd.get("undo") == {"op": "unhold", "id": f"noted|{gref}"},
+              "POST action op=hold（这个群先别认答应的事 2 小时）：设上了，「现在临时生效的」列出来、带撤销", str(dd.get("msg"))[:200])
+        n_ex = len(model.calls["extract"])
+        await asyncio.sleep(1.2)
+        got = await qq.ask(GB, AMU, "10分钟后提醒我洗碗")
+        await asyncio.sleep(3)
+        st = await host.state()
+        check(got and "10 分钟后提醒你洗碗" in got[-1]["text"] and not task_of(st, "提醒他洗碗") and len(model.calls["extract"]) == n_ex
+              and any(x.get("cat") == "noted" for x in (st.get("rejects") or {}).get("recent") or []),
+              "真的生效：它答应了「10 分钟后提醒你洗碗」→ 不记、也没叫模型去认（不花钱）；「最近没记上的」写着面板设了先别认", (got, task_of(st, "提醒他洗碗")))
+        txt = await cmd(GB, AMU, "/说到做到")
+        check(txt.startswith("临时：面板设了先别认答应的事（到 ") and not LEAKS(txt), "「/说到做到」第一行写着这里的临时设置（到几点）", txt[:200])
+        got = await qq.ask(GB, XC, "每天早上7点提醒我吃早饭")
+        st = await host.until(lambda s_: (task_of(s_, "提醒他吃早饭", XC, "pending") or {}).get("repeat") == "daily", 3)
+        check(not task_of(st, "提醒他吃早饭", XC, "pending"), "（准备）设了先别认的群里，重复的提醒也不记")
+        code, d = await host.action(op="unhold", id=f"noted|{gref}")
+        check(code == 200 and str((d.get("data") or {}).get("msg", "")).startswith("撤销了：群#"), "POST action op=unhold：撤销了", d.get("data", {}).get("msg"))
+        await asyncio.sleep(1.2)
+        got = await qq.ask(GB, XC, "每天早上7点提醒我吃早饭")
+        st = await host.until(lambda s_: task_of(s_, "提醒他吃早饭", XC, "pending"), 15)
+        bf = task_of(st, "提醒他吃早饭", XC, "pending")
+        check(got and bf and bf.get("repeat") == "daily", "撤销以后：照常认、照常记（每天早上 7 点提醒他吃早饭）", bf)
+        code, d = await host.action(op="hold", kind="noted", scope=gref, hours=2)
+        code2, d2 = await host.action(op="pause", n=(bf or {}).get("n"), days=1)
+        bf = task_of(d2.get("data") or {}, "提醒他吃早饭", XC) or {}
+        pu = float(bf.get("pause_until") or 0)
+        check(code == 200 and code2 == 200 and bf.get("status") == "paused" and pu > float((d2.get("data") or {}).get("now") or 0) + 86000
+              and (d2.get("data") or {}).get("undo") == {"op": "unhold", "id": f"pause:{bf.get('n')}"},
+              "POST action op=pause（days=1）：重复的提醒暂停 1 天（到点自己恢复），带撤销；先别认那条也再设上", (d2.get("message"), bf))
+        n_boot = host.log_text().count("已启用")
+        rc, rd = await host.req("POST", f"/api/v1/plugins/{PNAME}/reload", tries=1)
+        up = await host.wait_log("已启用", n_boot + 1, 40)
+        await asyncio.sleep(2)
+        await host.action(op="test_clock", offset=off[0])  # 重载以后插件的钟回到真的钟：拨回原来那个点再看
+        st = await host.state()
+        tmp = st.get("temp") or {}
+        bf2 = task_of(st, "提醒他吃早饭", XC) or {}
+        check(up and tmp.get("n") == 2 and {x.get("kind") for x in tmp.get("rows") or []} == {"noted", "pause"} and bf2.get("status") == "paused"
+              and float(bf2.get("pause_until") or 0) == pu,
+              "重载插件（跟配置弹窗点保存一样，新的实例读存档）以后：先别认那条、暂停到某个点那件都还在", (rc, up, tmp, bf2.get("status")))
+        n_ex = len(model.calls["extract"])
+        await asyncio.sleep(1.2)
+        got = await qq.ask(GB, AMU, "10分钟后提醒我拖地")
+        await asyncio.sleep(3)
+        st = await host.state()
+        check(got and not task_of(st, "提醒他拖地") and len(model.calls["extract"]) == n_ex, "重载以后：这个群答应的照样不记、不叫模型去认", got)
+        code, d = await host.action(op="unhold", id=f"noted|{gref}")
+        check(code == 200 and not [x for x in ((d.get("data") or {}).get("temp") or {}).get("rows") or [] if x.get("kind") == "noted"],
+              "（收尾）撤销先别认那条")
+        await dial(pu - float(st.get("now") or 0) + 120)  # 拨过暂停到的那个点：后台那一圈自己恢复
+        st = await host.until(lambda s_: (task_of(s_, "提醒他吃早饭", XC) or {}).get("status") == "pending", 15)
+        bf3 = task_of(st, "提醒他吃早饭", XC) or {}
+        check(bf3.get("status") == "pending" and float(bf3.get("due") or 0) > float(st.get("now") or 0) and not bf3.get("pause_until")
+              and any("暂停到点了，自己恢复" in x for x in ev_texts(st)),
+              "到点自己恢复：接着排下一次（中间那几次不补），「最近发生的」记一笔", (bf3, ev_texts(st)[:3]))
+        await host.action(op="cancel", n=bf3.get("n"))
+        dj = await host.doctor(refresh=True)
+        its = (dj.get("data") or {}).get("items") or []
+        nogo = [x.get("id") for x in its if x.get("ref") and not x.get("go")]
+        check(its and not nogo and all((x.get("go") or {}).get("kind") in ("conf", "link") for x in its if x.get("ref")),
+              "（十一.8）体检每一条有 ref 的都带「去改」（白名单里的就地改，别的给直达地址 + 点法）", nogo)
 
         # ═════════ G 说完「那我先去睡了」马上生效（promise-05）═════════
         print("\n[G（promise-05）抽取对那句故意 500：机器人说完面板马上就有这条约束、没 @ 的马上被挡；抽取失败也留着]")
@@ -369,10 +476,10 @@ async def main():
         check(ok and errs and holds_in(st, GA) and holds_in(st, GA)[0].get("id") == h.get("id"),
               f"抽取那边 500（请求了 {len(errs)} 次）、没调成：先记上的那条照样留着", (len(errs), holds_in(st, GA)))
         code, _ = await host.action(op="end_hold", id=h.get("id"))
-        check(code == 200, "（收尾）面板里让它回来")
+        check(code == 200, "（收尾）面板里叫醒")
 
         # ═════════ H 默认档：叫醒一次只是临时醒一会儿（promise-C2）═════════
-        print("\n[H（promise-C2）被 @ 叫醒 → 10 分钟内照常 → 没人找接着睡 → 面板「让它回来」彻底结束]")
+        print("\n[H（promise-C2）被 @ 叫醒 → 10 分钟内照常 → 没人找接着睡 → 面板「叫醒」彻底结束]")
         await asyncio.sleep(1.5)
         got = await qq.ask(GA, AMU, "晚安")
         st = await host.until(lambda s: holds_in(s, GA), 10)
@@ -400,7 +507,7 @@ async def main():
         check(got and aw, "又被 @ 叫醒（临时醒着）", aw)
         code, d = await host.action(op="end_awake", id=(aw or [{}])[0].get("id"))
         st = d.get("data") or {}
-        check(code == 200 and d.get("status") == "ok" and not holds_in(st, GA, "awake") and not holds_in(st, GA), "面板「让它回来」：临时醒着结束", d.get("message"))
+        check(code == 200 and d.get("status") == "ok" and not holds_in(st, GA, "awake") and not holds_in(st, GA), "面板「叫醒」：临时醒着结束", d.get("message"))
         await dial(11 * 60)
         await asyncio.sleep(3)
         st = await host.state()
@@ -469,7 +576,7 @@ async def main():
         check(got and len(model.calls["extract"]) == n_ex and not task_of(st, "提醒他吃药") and q and "上限" in q[0].get("text", ""),
               "今天的抽取已经到上限：这句不调抽取、不进表，「没记上的」里写着到上限了", (len(model.calls["extract"]) - n_ex, q[:1]))
         txt = await cmd(GB, AMU, "/说到做到")
-        check("没记上" in txt and "额度到了" in txt, "他自己发「/说到做到」：看得到最近没记上的和原因（抽取的额度到了）", txt)
+        check("没记上" in txt and "次数到了" in txt, "他自己发「/说到做到」：看得到最近没记上的和原因（认它答应了什么的次数到了）", txt)
         n_up = host.log_text().count("已启用")
         code, d = await host.set_plugin_config({"extract": {"daily_max": 0}})
         up = await host.wait_log("已启用", n_up + 1, 40)
@@ -490,7 +597,7 @@ async def main():
         text = host.log_text()
         runs = fh.boot_runs(host.plugin_lines(text))
         ok, why = fh.boot_ok(runs)
-        check(len(runs) == 3 and ok, f"开机日志（开机 + 两次热重载）里体检只写问题行（一条一行、不重复）+ 每遍一行汇总，没有「正常」的（{[len(r) for r in runs]} 行）",
+        check(len(runs) == 4 and ok, f"开机日志（开机 + K 节重载一次 + Z 节两次热重载）里体检只写问题行（一条一行、不重复）+ 每遍一行汇总，没有「正常」的（{[len(r) for r in runs]} 行）",
               (why, runs[:1]))
         bad_tb = fh.real_tracebacks(text, expected=("Error code: 500 - fake extract down",))
         check(not bad_tb, "整个过程 AstrBot 日志里没有 Traceback（G 节故意让抽取 500、AstrBot 自己打的那段不算）", bad_tb[:1])

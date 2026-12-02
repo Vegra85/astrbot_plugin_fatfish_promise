@@ -610,7 +610,7 @@ async def main():
         st = await until(lambda s: any(h["conv"].endswith(f":{G2}") for h in (s.get("holds") or {}).get("live") or []))
         hid = next(h["id"] for h in st["holds"]["live"] if h["conv"].endswith(f":{G2}"))
         code, d = await action(op="end_hold", id=hid)
-        check(code == 200 and not any(h["id"] == hid for h in (d.get("data") or {}).get("holds", {}).get("live", [])), "POST action：面板里让它回来")
+        check(code == 200 and not any(h["id"] == hid for h in (d.get("data") or {}).get("holds", {}).get("live", [])), "POST action：面板里叫醒（end_hold）")
         await asyncio.sleep(1.5)
         check(bool(await qq.ask(G2, LW, "回来了吗", at_bot=False)), "面板结束以后照常接")
         async with http.get(f"{api}/state") as r:
@@ -635,20 +635,31 @@ async def main():
         if m:
             check(st2 == 200 and "鱼力max · 说到做到" in html and "bridge-sdk.js" in html, "面板页 HTML 拿得到、AstrBot 插上了桥接脚本",
                   (st2, html[:200]))
-            check("AstrBotPluginView" in html and "哪里不对" in html and "显示完整号码" in html and "localStorage" not in html,
-                  "面板页是统一骨架（桥、标签页、显示完整号码，不用浏览器存储）")
+            check('<script src="fishkit_panel.js"></script>' in html and "FishPanel.mount(" in html and "哪里不对" not in html
+                  and "localStorage" not in html, "面板页用共用的外壳（引同目录的 fishkit_panel.js、调 FishPanel.mount；没有「哪里不对」页签，不用浏览器存储）")
+            base = re.match(r"^(.*?/_t/[^/]+/)", u)
+            js_url = (base.group(1) if base else u.rstrip("/") + "/") + "fishkit_panel.js"
+            async with http.get(js_url if js_url.startswith("http") else f"http://127.0.0.1:{DASH_PORT}{js_url}", headers=hdr) as r3:
+                js, st3, ctype = await r3.text(), r3.status, r3.headers.get("Content-Type", "")
+            local = (PLUGIN_SRC / "views" / "panel" / "fishkit_panel.js").read_text(encoding="utf-8")
+            check(st3 == 200 and js == local and "javascript" in ctype,
+                  "同一个带 token 的地址拿 fishkit_panel.js（相对路径）：200、内容跟插件里的一模一样、按脚本发", (st3, ctype, len(js), len(local)))
         # 面板的新接口：state 的新键、doctor / spend（统一做法四.2）
         st9 = await state()
         check(st9.get("version") and st9.get("astrbot") and isinstance(st9.get("today"), dict) and isinstance(st9.get("rejects"), dict),
               "state 带 version / astrbot / today / rejects", {k: st9.get(k) for k in ("version", "astrbot", "today")})
+        check(isinstance(st9.get("astrbot_cron"), dict) and isinstance(st9["astrbot_cron"].get("n"), int),
+              "（十.7）state 带 AstrBot「未来任务」页的件数（真 AstrBot 上读得到 context.cron_manager）", st9.get("astrbot_cron"))
         async with http.get(f"{api}/doctor", headers=hdr) as r:
             dj = await r.json(content_type=None)
         async with http.get(f"{api}/spend", headers=hdr) as r:
             sj = await r.json(content_type=None)
         dd, sd = (dj or {}).get("data") or {}, (sj or {}).get("data") or {}
-        check(dj.get("status") == "ok" and dd.get("items") and dd.get("faq") and sj.get("status") == "ok"
-              and [x["id"] for x in sd.get("rows") or []] == ["extract", "speak", "preview"] and sd.get("headline"),
-              "GET doctor / spend 在真 AstrBot 上能用", (dj.get("message"), sj.get("message"), sd.get("headline")))
+        check(dj.get("status") == "ok" and dd.get("items") and dd.get("headline") and isinstance(dd.get("peers"), dict) and "faq" not in dd
+              and sj.get("status") == "ok" and [x["id"] for x in sd.get("rows") or []] == ["extract", "speak", "preview"] and sd.get("headline")
+              and isinstance(sd.get("brief"), dict) and all(x.get("today_text") and x.get("after_cap") for x in sd["rows"]),
+              "GET doctor / spend 在真 AstrBot 上能用（doctor 带一句话状态和同类插件；spend 带面板外壳要的 brief 和四列）",
+              (dj.get("message"), sj.get("message"), dd.get("headline"), sd.get("brief")))
         ex9 = next((x for x in sd.get("rows") or [] if x["id"] == "extract"), {})
         check(ex9.get("calls", 0) >= 1 and ex9.get("today", {}).get("tok", 0) > 0, "花费页记着今天的抽取次数和 token", ex9.get("today"))
         code, d = await action(op="end_awake", id="nope")
@@ -763,6 +774,17 @@ async def main():
         clothes = next((t for t in st.get("pending") or [] if t["what"] == "提醒他收衣服"), None)
         check(water and clothes, "（准备）两件：10 分钟后喝水、100 分钟后收衣服", (water, clothes))
         offset = float(st.get("offset") or 0) + 120 * 60  # 重启以后插件的钟再快 2 小时：喝水晚了 110 分钟、收衣服晚了 20 分钟
+        # 关机前等存档落盘：抽取完那次存档放在线程里写（save_async），4.29.4 收到 SIGTERM 不调插件的 terminate ——
+        # 状态里刚出现就杀进程，最后一笔可能写到一半（临时文件还没换名）就没了。这一节测的是「重启以后」，不是「写到一半被杀」
+        pj = ROOT / "data" / "plugin_data" / PNAME / "promise.json"
+        for _ in range(40):
+            try:
+                on_disk = json.dumps(json.loads(pj.read_text(encoding="utf-8-sig")), ensure_ascii=False)
+            except Exception:  # noqa: BLE001  正好在换文件那一下读不到：等一下再读
+                on_disk = ""
+            if "提醒他收衣服" in on_disk and "提醒他喝水" in on_disk:
+                break
+            await asyncio.sleep(0.25)
         proc.terminate()
         proc.wait(20)
         await qq.ws.close()

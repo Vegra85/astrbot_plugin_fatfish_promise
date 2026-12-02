@@ -339,7 +339,7 @@ async def main():
           and p.snapshot()["spend"]["speak"]["used"] == 1, "算名额：预览 1 次（也算进到点那句的总数），今天还能预览 19 次", p.snapshot()["spend"])
     check(not leaks(json.dumps(r["data"], ensure_ascii=False)) and pv_.get("conv") == p.masker.where(G1), "预览的返回默认打码（在哪 / 给谁是编号）", pv_)
     ev = audits(p, "preview")
-    check(ev and "面板里预览了到点那句（不发）" in ev[-1]["text"] and not leaks(ev[-1]["text"]), "记了审计（打码）", ev[-1:])
+    check(ev and "面板里预览了提醒那句（不发）" in ev[-1]["text"] and not leaks(ev[-1]["text"]), "记了审计（打码）", ev[-1:])
     REQ.query, REQ.body = {}, {"op": "preview", "n": t["n"], "confirm": True, "full": 1}
     r = await p.web_action()
     pv_ = r["data"]["preview"]
@@ -383,7 +383,7 @@ async def main():
           and "今天还能预览 19 次" in txt and not leaks(txt) and not ctx.sent,
           "带「确认」：叫一次模型，结果回在私聊里（打码：在哪是编号、他的名字只留第一个字），没发出去", txt)
     ev = audits(p, "preview")
-    check(ev and "管理员「大*」在私聊里用指令预览了到点那句" in ev[-1]["text"] and not leaks(ev[-1]["text"]), "记了审计（谁、在哪、做了什么，打码）", ev[-1:])
+    check(ev and "管理员「大*」在私聊里用指令预览了提醒那句" in ev[-1]["text"] and not leaks(ev[-1]["text"]), "记了审计（谁、在哪、做了什么，打码）", ev[-1:])
     check(t.get("draft") is None and t["tries"] == 0 and t["status"] == "pending", "指令预览也不存 draft、不改 tries")
     txt = await p.cmd_try(Ev(BOSS, gid=""), "999", "确认")
     check("没找到还没做的到点的事" in txt, "编号不对：没找到", txt)

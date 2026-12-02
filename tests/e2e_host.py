@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """
 端到端测试（11-27 e2e 第 1 轮）：真 AstrBot（4.29.4 / 4.30.0b2）+ 这个插件 + 假 QQ + 假模型 —— 跟 AstrBot 自己的东西打交道的那几样
-  B（promise-02）模型先调一次 future_task（create、run_at = 明早 8 点）再说「好 明天早上 8 点提醒你交表」→ 表里没有新的一件、
-    「最近发生的」里有「让给了 AstrBot 自带的定时任务」；future_task 回 error（没给 note）→ 照记
+  B（promise-02；v0.3.0 Mario 定的）模型先调一次 future_task（create、run_at = 明早 8 点）再说「好 明天早上 8 点提醒你交表」→ 这一轮
+    整个交给 AstrBot：表里没有新的一件、假模型一次都没被叫去认、「最近发生的」里写着「这一轮交给 AstrBot」；面板 state 里
+    AstrBot「未来任务」页的件数（context.cron_manager.list_jobs）多了这一件；future_task 回 error（没给 note）→ 照认、照记
   C（promise-C1）回复超过 forward_threshold → 包成合并转发发出去（假 QQ 认 send_group_forward_msg）→ 照样记进表；
     模型带思考（reasoning_content 里写「我先去睡了」）、开了显示思考 → 群里看得到那段思考，但不记约束、不调抽取
   D（报错识别，两版各一条）聊天时假模型返回 500（报错原文里带着「提醒你交作业」「我去睡了」）→ AstrBot 把报错当回复发出去
@@ -220,26 +221,32 @@ async def main():
               f"A AstrBot {VER or '?'} 起来了、插件加载了（测试模式能拨钟）、没有报错", text[-1500:])
 
         # ═════════ B future_task 让路（promise-02）═════════
-        print("\n[B（promise-02）模型这一轮用 AstrBot 自带的定时任务 future_task 定了 → 让路，不再记一遍；future_task 回 error → 照记]")
+        print("\n[B（promise-02 / v0.3.0）模型这一轮用 AstrBot 自带的定时任务 future_task 定了 → 这一轮交给 AstrBot：不记、不调模型认；future_task 回 error → 照记]")
         n_ex = len(model.calls["extract"])
         got = await qq.ask(GF, AMU, "明早8点提醒我交表", timeout=25)
         check(got and "明天早上 8 点提醒你交表" in got[-1]["text"], "机器人先调 future_task（create、run_at = 明早 8 点），再回「好 明天早上 8 点提醒你交表」", got)
         tr = [c for c in model.calls["chat"] if c["after_tool"] and "明早8点提醒我交表" in c["user_all"]]
         check(bool(tr) and "Scheduled future task" in tr[-1]["last"] and "future_task" in tr[0]["tools"],
               "AstrBot 真把定时任务建上了（工具回的是 Scheduled future task）", tr[-1]["last"][:200] if tr else [c["user_all"][:40] for c in model.calls["chat"][-3:]])
-        st = await host.until(lambda s: any("让给了 AstrBot 自带的定时任务" in x for x in ev_texts(s)), 20)
-        check(any("让给了 AstrBot 自带的定时任务" in x for x in ev_texts(st)), "「最近发生的」里有「让给了 AstrBot 自带的定时任务」", ev_texts(st)[:5])
+        st = await host.until(lambda s: any("这一轮交给 AstrBot" in x for x in ev_texts(s)), 20)
+        check(any("这一轮交给 AstrBot" in x and "定时任务" in x for x in ev_texts(st)), "「最近发生的」里写着「这一轮交给 AstrBot」（模型用了它自带的定时任务）",
+              ev_texts(st)[:5])
         check(not task_of(st, "提醒他交表"), "表里没有新的一件（不会到点两边各提醒一次）", task_of(st, "提醒他交表"))
-        check(len(model.calls["extract"]) == n_ex + 1, "抽取调了一次（认出它答应了，才知道这件要让路）", len(model.calls["extract"]) - n_ex)
+        await asyncio.sleep(2)
+        check(len(model.calls["extract"]) == n_ex, "（Mario 定的）这一轮一次都没叫模型去认它答应了什么（不花钱）", len(model.calls["extract"]) - n_ex)
         rec = [x for x in (st.get("rejects") or {}).get("recent") or [] if x.get("kind") == "yield"]
-        check(rec and rec[0].get("cat") == "future_task", "面板「没记上的」里归成「让给了 AstrBot 定时任务」一类", rec[:1])
+        check(rec and rec[0].get("cat") == "future_task" and "AstrBot" in str(rec[0].get("label")), "面板「最近没记上的」里归成「交给了 AstrBot 的定时任务」一类",
+              rec[:1])
+        st = await host.until(lambda s: ((s.get("astrbot_cron") or {}).get("n") or 0) >= 1, 45)
+        check(((st.get("astrbot_cron") or {}).get("n") or 0) >= 1,
+              "（十.7）面板 state 带 AstrBot「未来任务」页的件数（走 context.cron_manager.list_jobs）：模型刚建的那一件算进去了", st.get("astrbot_cron"))
         got = await qq.ask(GF, AMU, "明早9点提醒我交钱", timeout=25)
         check(got and "明天早上 9 点提醒你交钱" in got[-1]["text"], "（对照）模型调 future_task 没给 note，再回「好 明天早上 9 点提醒你交钱」", got)
         tr = [c for c in model.calls["chat"] if c["after_tool"] and "明早9点提醒我交钱" in c["user_all"]]
         check(tr and tr[-1]["last"].lstrip().lower().startswith("error:"), "future_task 回的是 error（任务没建成）", tr[-1]["last"][:120] if tr else None)
         st = await host.until(lambda s: task_of(s, "提醒他交钱"), 20)
         t = task_of(st, "提醒他交钱")
-        check(t and t["status"] == "pending" and "09:00" in t.get("when", ""), "定时任务没建成 → 不让路，照记进表（明早 09:00）", t)
+        check(t and t["status"] == "pending" and "09:00" in t.get("when", ""), "定时任务没建成 → 不交出去，照认、照记进表（明早 09:00）", t)
 
         # ═════════ C 合并转发 / 显示思考（promise-C1）═════════
         print("\n[C（promise-C1）长回复包成合并转发：照样记；开了显示思考：思考里的「我先去睡了」不算它说的]")
@@ -416,18 +423,27 @@ async def main():
         # ═════════ H 体检（能力几行、只读）═════════
         print("\n[H 体检：能力几行写对了这一版走哪一路；「/说到做到 体检」能跑、只读]")
         dj = await host.doctor(refresh=True)
-        items = {x.get("id"): x for x in ((dj.get("data") or {}).get("items") or [])}
+        dd0 = dj.get("data") or {}
+        items = {x.get("id"): x for x in (dd0.get("items") or [])}
         a = items.get("caps.steering") or {}
         check(a.get("now") == ("any_sender" if V430 else "same_sender") and ("4.30" if V430 else "4.29.4") in str(a.get("title")),
               f"追加输入：{a.get('title')}", a)
         a = items.get("caps.errors") or {}
-        check(("4.30 这一路" if V430 else "4.29.4 这一路") in str(a.get("title")), f"报错识别：{a.get('title')}", a)
+        check(("（4.30）" if V430 else "（4.29.4）") in str(a.get("title")), f"报错识别：{a.get('title')}", a)
         a = items.get("caps.session") or {}
-        check(("4.30 读会话覆盖" if V430 else "4.29.4 读会话管理") in str(a.get("title")), f"会话开关：{a.get('title')}", a)
+        check(("4.30 读「管理会话配置映射」" if V430 else "4.29.4 读「自定义规则」") in str(a.get("title")), f"会话开关：{a.get('title')}（WebUI 上的叫法）", a)
+        nogo = [x.get("id") for x in items.values() if x.get("ref") and not x.get("go")]
+        m1 = items.get("model.extract") or {}
+        check(not nogo and (m1.get("go") or {}).get("kind") == "conf" and (m1.get("go") or {}).get("special") == "select_provider"
+              and any(m.get("id") == "fake" for m in dd0.get("models") or []) and m1.get("first"),
+              "（十一.2）体检每一条有 ref 的都带「去改」；「认它答应了什么在用对话模型」是新手先做、面板就地画选模型的下拉（带现有的模型）", (nogo, m1.get("go")))
         a, b = items.get("model.extract") or {}, items.get("model.speak") or {}
-        check(a.get("status") == "warn" and "对话模型" in str(a.get("title")) and "fake" in str(a.get("now"))
-              and b.get("status") == "warn" and "对话模型" in str(b.get("title")),
-              "模型：抽取、到点那句都留空 → 标黄「在用对话模型」（写着是哪个）", (a, b))
+        check(a.get("status") == "info" and "对话模型" in str(a.get("title")) and "fake" in str(a.get("now"))
+              and b.get("status") == "info" and "对话模型" in str(b.get("title")),
+              "模型：认它答应了什么、提醒那句都留空 → 提示「在用对话模型」（十.1：没另选便宜模型不亮状态条；写着是哪个）", (a, b))
+        dd = dj.get("data") or {}
+        check(dd.get("headline") and isinstance(dd.get("peers"), dict) and "faq" not in dd and set(dd.get("summary") or {}) == {"error", "warn", "info", "ok", "skip"},
+              "doctor 接口（十.2）：五级汇总、一句话状态、同类插件；不带整张常见问题表", {k: dd.get(k) for k in ("summary", "headline")})
         a = items.get("astrbot.output") or {}
         check(f"超过 {FORWARD} 字" in str(a.get("now")), "合并转发：体检写着这台 AstrBot 超过多少字转合并转发", a)
         before = {k: len(v) for k, v in model.calls.items()}
@@ -500,7 +516,7 @@ async def main():
               "到点：两件都照常发了、前面 @ 他，记成做了", (due, [task_of(st, w) for w in ("提醒他收被子", "提醒他晒被子")]))
 
         # ═════════ S 流式输出（统一做法一.5 流式降级）═════════
-        print("\n[S 流式输出开着：承诺照样记上（模型回完那一步兜底）、体检报错误、日志一个对话只说一次]")
+        print("\n[S 流式输出开着：承诺照样记上（模型回完那一步兜底）、体检给一条建议、日志一个对话只说一次]")
         await qq.close()
         host.stop()
 
@@ -531,7 +547,8 @@ async def main():
         dj = await host.doctor(refresh=True)
         items = {x.get("id"): x for x in ((dj.get("data") or {}).get("items") or [])}
         a = items.get("astrbot.streaming") or {}
-        check(a.get("status") == "error" and "流式输出" in str(a.get("title")), "体检报「流式输出」开着（错误：认承诺改从模型原文里认）", a)
+        check(a.get("status") == "warn" and "流式输出" in str(a.get("title")) and (a.get("faq") or {}).get("q") == "说了去睡还在回",
+              "体检报「流式输出」开着（建议：出厂是关的；认承诺改从模型原文里认），下面带常见问题「说了去睡还在回」", a)
         lines = [x for x in host.plugin_lines() if "流式输出开着" in x]
         check(len(lines) == 1, f"日志里「流式输出开着」一个对话一天只说一次（这个群两轮，{len(lines)} 行）", lines)
 

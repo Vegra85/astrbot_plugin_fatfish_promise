@@ -375,7 +375,7 @@ for fb in (True, False):
         run_until(h, r, t2, NOW + 910 + 2 * 3600)
         check(t2["status"] == "missed" and h.bridge.llm_calls == 1 and len(h.bridge.sends) == 1 and "上限" in t2["apo_why"],
               "一直没名额：过了宽限记成没做成（欠一个道歉，原因写着到上限），一直没再叫模型", (t2["status"], t2.get("apo_why")))
-check(sum("到点那句今天已经调了" in x for x in LOGS) == 2, "名额用完的日志：每天一行（两个宿主各一行；关着的那个重试了好几次也只一行）",
+check(sum("提醒时说的那句话今天已经调了" in x for x in LOGS) == 2, "名额用完的日志：每天一行（两个宿主各一行；关着的那个重试了好几次也只一行）",
       [x for x in LOGS if "到点那句" in x])
 h = BudgetHost({})  # （11-27 复查 9）到点那句的模型留空（用这个对话正在用的模型）、上限没改过：按 100 算
 r = R.Runner(h)
@@ -661,7 +661,7 @@ check(r.last_speak is None and not [e for e in h.store.extra if e["kind"] == "do
 for _ in range(4):
     asyncio.run(r.preview(t))
 res = asyncio.run(r.preview(t))
-check(not res["ok"] and "到点那句今天已经调了 5 次" in res["why"] and "预览" in res["why"] and h.bridge.llm_calls == 5 and r.preview_left() == 0,
+check(not res["ok"] and "提醒时说的那句话今天已经调了 5 次" in res["why"] and "预览" in res["why"] and h.bridge.llm_calls == 5 and r.preview_left() == 0,
       "预览把到点那句今天的 5 次用完了：第 6 次不叫模型（原因写着含预览）", res["why"])
 h.t = NOW + 3605
 asyncio.run(r.round())

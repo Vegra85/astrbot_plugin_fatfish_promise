@@ -320,7 +320,7 @@ async def main():
           "（准备）到点发出去了：发出去的那句照原样（@ 的人、名字都在，群里本来就看得到）", (tasks.keys(), ctx.sent))
     ends = {(b["conv"], b["how"]) for b in p.holds.d["hist"]}
     check(tasks.get("提醒他收快递", {}).get("status") == "cancelled" and "取消了" in replies["群管取消"]
-          and "1 条约束结束了" in replies["群管叫醒"] and {(G2, "off"), (G1, "woke")} <= ends,
+          and "1 条（去睡 / 少说这类）结束了" in replies["群管叫醒"] and {(G2, "off"), (G1, "woke")} <= ends,
           "（准备）群 2 的群管取消了老王那件、叫醒了群 2；群 1 的觉被小橙叫醒了", (replies, ends))
     check(not [x for x in LOGS if x.startswith("WARN")], "整个过程没有出错的日志", [x for x in LOGS if x.startswith("WARN")])
 
@@ -544,12 +544,16 @@ async def reasons():
     ctx.reply = json.dumps({"items": [task, {"type": "promise", "what": "帮阿木查天气", "quote": "这句机器人没说过"}]}, ensure_ascii=False)
     # 1. 老王（别人家的 AI）跟它约了明早 8 点：不去认（不花钱），记一条 skip
     await p.after_sent(Ev(LW, ask, reply="好的老王 明早8点提醒你交作业"))
-    # 2. 阿木：模型这一轮用 future_task 定了明早 8 点 → 让路（yield）；同一句里抄错的那项 → reject（cat=quote）
+    # 2. 阿木：模型这一轮用 future_task 定了明早 8 点 →（v0.3.0）这一轮整个交给 AstrBot：不去认，记一条 yield
     e = Ev(AMU, ask, reply=bot)
     await p.on_tool(e, _Tool("future_task"), {"action": "create", "run_once": True, "run_at": "2026-11-09T08:00:00+08:00", "note": "提醒阿木交作业"},
                     _Res("Scheduled future task abc (active_agent_task) one-time at 2026-11-09 08:00:00+08:00."))
     await p.on_deco(e)
     await p.after_sent(e)
+    await drain(p)
+    # 2b. 阿木另一轮（这一轮没定 future_task）：模型抄的那句机器人没说过 → reject（cat=quote）
+    ctx.reply = json.dumps({"items": [{"type": "promise", "what": "帮阿木查天气", "quote": "这句机器人没说过"}]}, ensure_ascii=False)
+    await p.after_sent(Ev(AMU, "等会帮我查下天气", reply="好的阿木 等会帮你查天气"))
     await drain(p)
     # 3. 小橙：抽取超时（抽取模型一直不回）→ reject（cat=timeout）
     sctx = SlowCtx()
@@ -562,7 +566,7 @@ async def reasons():
     evs = evs_p + evs_ps
     got = {(x["kind"], x.get("cat")) for x in evs}
     check({("skip", "ai"), ("yield", "future_task"), ("reject", "quote"), ("reject", "timeout")} <= got,
-          "四种都记了：别人家的 AI（skip/ai）、让给定时任务（yield/future_task）、抄的话对不上（reject/quote）、抽取超时（reject/timeout）", sorted(got))
+          "四种都记了：别人家的 AI（skip/ai）、交给 AstrBot 的定时任务（yield/future_task）、抄的话对不上（reject/quote）、抽取超时（reject/timeout）", sorted(got))
     check(not p.table.pending() and not ps.table.pending(), "（准备）三件都没进表")
     keys_ok = all(re.fullmatch(r"u:[a-z]{12}", x.get("uk", "")) and re.fullmatch(r"c:[a-z]{12}", x.get("ck", "")) for x in evs)
     # （11-29 v0.2.1）p 和 ps 是两个实例 = 两个数据目录、两份盐：各自的事件按各自的打码器对

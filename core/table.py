@@ -8,12 +8,14 @@
 为什么要表：机器人说的话是模型写的字，做的事是代码执行的动作，两边原来没绑在一起。
 说了就进表 → 到点去做 → 做成 / 没做成都写回来 → 下次说话时它看得到。
 
-（promise-02）跟 AstrBot 自带的定时任务（future_task 工具）撞车：模型这一轮已经用它定了同一件事，就不再记一遍
-（same_as_future：一次性的比 run_at 差不到 dedupe_sec；重复的只认最简单的「分 时 * * *」、钟点一样；算不出来当没对上）。
+（promise-02；v0.3.0）跟 AstrBot 自带的定时任务（future_task 工具）撞车：模型这一轮用它定成了提醒，这一轮整个交给它（main.py / runner 管，
+这张表不用比时间）。
 （promise-06）没说时间的答应，机器人自己说做完了 → done(by="said")，面板写「做了（它自己说做完了）」。
 （promise-12，面板的写操作）重复的事能暂停 / 恢复：状态 paused（「暂停了」）—— 不到点、不算「还没做的」（pending 不含它），
 但跟还没做的一样不被清理、能取消；恢复时排好的那次已经过了 → 排到下一次。推迟（snooze）只挪这一次：
 重复的推迟以后，下一次还按原来的钟点排（base_due 记着原来那次）。
+（v0.3.0，统一做法十一.4「这一阵」）暂停能带个点（pause_until）：到点自己恢复（wake_paused，后台那一圈调；中间过掉的几次不补，
+  跟手动恢复一样）；不带 = 一直暂停（手动恢复）。推迟记着推迟前的那个点（snooze_from）：面板提示条里的「撤销」= 改回去（unsnooze）。
 （11-27 promise-04）每隔多久（repeat = interval，every = 隔几分钟）：下一次 = 上一次 + k × 间隔（关机几天也一步算出来）；
   落在夜里（night_from ~ wake_hour，main.py 从 hold 组传过来）的那几次顺延到起床（wake_hour 点整，从那儿接着隔），
   interval_night_skip 关了就不顺延；每件每天最多发 INTERVAL_DAY_MAX（16）次，够了排到第二天；最短间隔 min_interval_min
@@ -26,7 +28,6 @@
 """
 
 import re
-from datetime import datetime
 
 from . import privacy as pv
 from .clock import day, fmt, span, when_text
@@ -74,7 +75,6 @@ LIVE = ("pending", "paused")  # 还挂着的（不清理、能取消）；到点
 SNOOZE_MAX = 1440  # 推迟最多几分钟（一天）
 SAID_DONE_TEXT = "做了（它自己说做完了）"  # 没说时间的答应，机器人在话里交了结果（done by="said"）
 OFFLINE_WHY = "到点那会儿机器人没开着（关机 / 重启 / 掉线）"
-CRON_DAILY = re.compile(r"^\s*(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*\s*$")  # 「分 时 * * *」：每天几点几分
 
 
 def is_group(conv):
@@ -105,64 +105,12 @@ def ref_num(x):
     return int(m.group(0)) if m else None
 
 
-# ───────── AstrBot 自带的定时任务（future_task）这一轮定了什么（promise-02）─────────
-def cron_daily(expr):
-    """cron 是最简单的「分 时 * * *」（每天几点几分）→ (时, 分)；别的写法（带星期、几号、*/5、六段的……）→ None"""
-    m = CRON_DAILY.match(str(expr or ""))
-    if not m:
-        return None
-    mi, h = int(m.group(1)), int(m.group(2))
-    return (h, mi) if 0 <= h <= 23 and 0 <= mi <= 59 else None
-
-
-def iso_epoch(s, tz=None):
-    """future_task 的 run_at（ISO 时间）→ 时间戳。不带时区的按 tz 算（AstrBot 自己就是这么排的：按它配置里的 timezone；
-    tz=None = 机器本地时区，AstrBot 没配 / 认不出时区时也是这样）；看不懂 → None"""
+def _num(x):
+    """数字（时间戳这类）；看不懂 → 0"""
     try:
-        d = datetime.fromisoformat(str(s or "").strip())
+        return float(x or 0)
     except (TypeError, ValueError):
-        return None
-    try:
-        if d.tzinfo is None and tz is not None:
-            d = d.replace(tzinfo=tz)
-        return d.timestamp()
-    except (OverflowError, OSError, ValueError):
-        return None
-
-
-def same_as_future(due, repeat, recs, dedupe_sec=600):
-    """这件到点的事，是不是模型这一轮已经用 AstrBot 自带的定时任务（future_task）定了的同一件 → 对上的那条记录 / None。
-    recs：[{"at": run_at 的时间戳或 None, "hm": cron 的 (时, 分) 或 None, "tz": 算钟点用的时区（None = 机器本地）}]
-      一次性的 ↔ run_at：相差不到 dedupe_sec（跟表里「同一件」一个标准）；
-      重复的 ↔ cron：只认最简单的「分 时 * * *」，钟点一样（按 AstrBot 排任务用的时区算）。
-    一次性的不跟 cron 比、重复的不跟 run_at 比（让了会漏掉以后那几次）；算不出来就当没对上 —— 宁可提醒两条也不漏"""
-    try:
-        due = float(due)
-    except (TypeError, ValueError):
-        return None
-    for r in recs or ():
-        if not isinstance(r, dict):
-            continue
-        if repeat:
-            hm = r.get("hm")
-            if not hm:
-                continue
-            try:
-                d = datetime.fromtimestamp(due, r["tz"]) if r.get("tz") is not None else datetime.fromtimestamp(due)
-            except (OverflowError, OSError, ValueError):
-                continue
-            if (d.hour, d.minute) == tuple(hm):
-                return r
-        else:
-            at = r.get("at")
-            if at is None:
-                continue
-            try:
-                if abs(due - float(at)) < float(dedupe_sec):
-                    return r
-            except (TypeError, ValueError):
-                continue
-    return None
+        return 0.0
 
 
 class Table:
@@ -490,6 +438,8 @@ class Table:
             return False
         t["status"], t["ended"], t["cancel_by"] = "cancelled", float(now), str(by or "")[:20]
         t.pop("draft", None)  # （11-27 复查）写好没发出去的那句作废：别让同一圈里的发送照着草稿发出去
+        t.pop("snooze_from", None)
+        t.pop("pause_until", None)
         self._touch()
         self.log(f"#{t['n']}「{self._what(t, 30, str(t.get('what')))}」取消了（{pv.by(by, self.mask) or '?'}）")
         return True
@@ -507,6 +457,7 @@ class Table:
                 return None, "新的时间已经过了"
             t["due"] = float(due)
             t.pop("base_due", None)  # 改了时间：重复的以后按新的钟点排（推迟过的那个「原来那次」作废）
+            t.pop("snooze_from", None)  # 推迟的「撤销」也作废（改回去会把这次改的盖掉）
             if t.get("repeat") == "weekdays":
                 t["due"] = first_weekday(t["due"], self.tz)
             if t.get("repeat") in ("monthly", "yearly"):
@@ -541,6 +492,7 @@ class Table:
         due = float(t["due"])
         if t.get("repeat") and "base_due" not in t:
             t["base_due"] = due
+        t["snooze_from"] = due  # 面板「撤销」：改回推迟前的这个点（只认最近这一次推迟）
         t["due"] = max(due, float(now)) + m * 60
         t["tries"], t["last_try"], t["why"], t["late_why"], t["next_try"] = 0, 0.0, "", "", 0.0
         t.pop("draft", None)
@@ -548,19 +500,62 @@ class Table:
         self.log(f"#{t['n']} 推迟了 {m} 分钟（{pv.by(by, self.mask) or '?'}）→ {when_text(t['due'], now, self.tz)}")
         return t, ""
 
-    def pause(self, t, now=0.0, by=""):
-        """暂停一件重复的（「每天提醒」停几天）→ (那件, "") / (None, 为什么)。暂停着：不到点、不清理、能取消、能恢复"""
+    def unsnooze(self, t, now=0.0, by=""):
+        """（v0.3.0）撤销刚才那次推迟：改回推迟前的那个点（那个点已经过了 → 马上去做，跟到点没发出去一样补）→ (那件, "") / (None, 为什么)。
+        推迟以后又改过时间、做过了、暂停了 → 不认"""
+        if not t or t.get("status") != "pending" or "snooze_from" not in t:
+            return None, "这一件已经不是刚才推迟的那个样子了（发过了、改过时间或者暂停了）：要改就点「改时间」"
+        try:
+            back = float(t["snooze_from"])
+        except (TypeError, ValueError):
+            t.pop("snooze_from", None)
+            return None, "原来的时间看不懂"
+        t["due"] = back
+        t.pop("snooze_from", None)
+        if t.get("repeat") and float(t.get("base_due") or 0) == back:
+            t.pop("base_due", None)  # 改回到原来那次：不再是「推迟过的」
+        t["tries"], t["last_try"], t["why"], t["late_why"], t["next_try"] = 0, 0.0, "", "", 0.0
+        t.pop("draft", None)
+        self._touch()
+        self.log(f"#{t['n']} 撤销了推迟（{pv.by(by, self.mask) or '?'}）→ {when_text(t['due'], now, self.tz)}")
+        return t, ""
+
+    def pause(self, t, now=0.0, by="", until=None):
+        """暂停一件重复的（「每天提醒」停几天）→ (那件, "") / (None, 为什么)。暂停着：不到点、不清理、能取消、能恢复。
+        （v0.3.0）until：暂停到几点（时间戳）—— 到点自己恢复（wake_paused）；不给 = 一直暂停（手动恢复）。
+        已经暂停着的再给 until = 改成暂停到那个点（插件自己停掉的那种不行：要接着提醒就恢复）"""
+        u = None
+        if until is not None:
+            try:
+                u = float(until)
+            except (TypeError, ValueError):
+                return None, "暂停到几点看不懂"
+            if u <= float(now):
+                return None, "暂停到的时间已经过了"
         if t and t.get("status") == "paused":
-            return None, "已经暂停着了"
+            if u is None:
+                return None, "已经暂停着了"
+            if t.get("paused_by") == STOP_BY and t.get("pause_why"):
+                return None, f"这件是插件自己停的（{t.get('pause_why')}）：要接着提醒就点「恢复」"
+            t["pause_until"] = u
+            self._touch()
+            self.log(f"#{t['n']} 改成暂停到 {when_text(u, now, self.tz)}（{pv.by(by, self.mask) or '?'}）")
+            return t, ""
         if not t or t.get("status") != "pending" or t.get("kind", "task") != "task":
             return None, "没找到还没做的到点的事"
         if not t.get("repeat"):
             return None, "只有重复的事能暂停（一次性的可以推迟或者取消）"
         t["status"], t["paused_at"], t["paused_by"] = "paused", float(now), str(by or "")[:20]
+        if u is not None:
+            t["pause_until"] = u
+        else:
+            t.pop("pause_until", None)
         t["tries"], t["last_try"], t["why"], t["late_why"], t["next_try"] = 0, 0.0, "", "", 0.0
         t.pop("draft", None)
+        t.pop("snooze_from", None)
         self._touch()
-        self.log(f"#{t['n']}「{self._what(t, 30, str(t.get('what')))}」暂停了（{pv.by(by, self.mask) or '?'}）")
+        self.log(f"#{t['n']}「{self._what(t, 30, str(t.get('what')))}」暂停了（{pv.by(by, self.mask) or '?'}）"
+                 + (f"，到 {when_text(u, now, self.tz)} 自己恢复" if u is not None else ""))
         return t, ""
 
     def resume(self, t, now=0.0, by=""):
@@ -577,7 +572,7 @@ class Table:
         except (TypeError, ValueError):
             u = 0.0
         if nxt is None or (u and nxt >= u):  # （promise-04）暂停着的时候过了截止：这串做完了，不再恢复
-            for k in ("paused_at", "paused_by", "pause_why", "base_due"):
+            for k in ("paused_at", "paused_by", "pause_why", "base_due", "pause_until"):
                 t.pop(k, None)
             self._finish(t, now)
             self._touch()
@@ -586,12 +581,28 @@ class Table:
             t.pop("base_due", None)  # 推迟过的「原来那次」用掉了
         t["due"] = nxt
         t["status"] = "pending"
-        for k in ("paused_at", "paused_by", "pause_why"):
+        for k in ("paused_at", "paused_by", "pause_why", "pause_until", "snooze_from"):
             t.pop(k, None)
         t["tries"], t["last_try"], t["why"], t["late_why"], t["next_try"] = 0, 0.0, "", "", 0.0
         self._touch()
         self.log(f"#{t['n']} 恢复了（{pv.by(by, self.mask) or '?'}）→ 下一次 {when_text(t['due'], now, self.tz)}")
         return t, ""
+
+    def paused_until(self):
+        """（v0.3.0）暂停到某个点、到点自己恢复的那几件（面板「这一阵」列它们，按到点先后）"""
+        out = [t for t in self.paused() if _num(t.get("pause_until"))]
+        return sorted(out, key=lambda t: (_num(t.get("pause_until")), t.get("n", 0)))
+
+    def wake_paused(self, now, by="到点"):
+        """（v0.3.0）暂停到某个点的：到点了 → 恢复（resume：排好的那次已经过了就排到下一次，中间过掉的几次不补）→
+        [(那件, 恢复成了没有, 没恢复的原因)]（过了截止的那串记成做完了：恢复不成，原因写着）"""
+        out = []
+        for t in list(self.paused()):
+            u = _num(t.get("pause_until"))
+            if u and u <= now:
+                r, why = self.resume(t, now, by=by)
+                out.append((t, r is not None, why))
+        return out
 
     # ───────── 到点 ─────────
     def due_now(self, now):
@@ -634,6 +645,7 @@ class Table:
         ]
         t["tries"], t["last_try"], t["why"], t["late_why"], t["next_try"] = 0, 0.0, "", "", 0.0
         t.pop("draft", None)
+        t.pop("snooze_from", None)  # 这一次做过了：推迟的「撤销」不再认
         series_end = False
         if t.get("status") == "pending":
             if t.get("repeat"):
@@ -676,6 +688,7 @@ class Table:
         t["hist"] = (t.get("hist") or [])[-19:] + [{"due": t.get("due"), "at": float(now), "ok": False, "why": why_missed}]
         t["apology"], t["apo_for"], t["apo_why"], t["apo_at"] = "owed", t.get("due"), why_missed, float(now)
         t.pop("draft", None)
+        t.pop("snooze_from", None)
         series_end = False
         if t.get("repeat"):
             n = self._next(t, now)  # （promise-04）没做成的这一次也算一次（一共几次 / 到哪天为止照样往下数）
@@ -700,6 +713,8 @@ class Table:
         t["status"], t["paused_at"], t["paused_by"], t["pause_why"] = "paused", float(now), STOP_BY, str(why or "")[:60]
         t["tries"], t["last_try"], t["why"], t["late_why"], t["next_try"] = 0, 0.0, "", "", 0.0
         t.pop("draft", None)
+        t.pop("snooze_from", None)
+        t.pop("pause_until", None)  # 插件自己停的：不到点自己恢复（被提醒的人不在群了）
         self._touch()
         self.log(f"#{t['n']}「{self._what(t, 30, str(t.get('what')))}」停了（{why}）：面板里能看到、能恢复")
         return True
@@ -901,6 +916,8 @@ class Table:
                 "paused_at",
                 "paused_by",
                 "pause_why",
+                "pause_until",
+                "snooze_from",
                 "every",
                 "left",
                 "until",

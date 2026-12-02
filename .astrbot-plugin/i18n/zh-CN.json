@@ -2,13 +2,13 @@
   "views": {
     "panel": {
       "title": "说到做到面板",
-      "description": "体检、到点的事、约束、花费、哪里不对"
+      "description": "现在的状态、接下来要提醒的、说了去睡的、体检明细"
     }
   },
   "pages": {
     "panel": {
       "title": "说到做到面板",
-      "description": "体检、到点的事、约束、花费、哪里不对"
+      "description": "现在的状态、接下来要提醒的、说了去睡的、体检明细"
     }
   }
 }

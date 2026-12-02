@@ -5,7 +5,8 @@
 重复的排下一次、欠着的道歉、没说时间的答应（它自己说做完了就结案，[8b]）、没记上的、谁看得到（私聊的不进群）、谁能改、
 同一个地方隔 20 秒、AstrBot 自带的定时任务定了的怎么比时间（[8c]）。
 还有 core/store.py：老写法（[12]）和注入 fishkit 原子写以后的每日 .bak、坏档用备份恢复、不是对象的也警告、只读、合并写（[13]）。
-（第 5 批 promise-12）暂停 / 恢复重复的事（[14]：不到点、prune 留着、恢复排到下一次、能取消）、推迟 / 改时间的边界（[15]）。"""
+（第 5 批 promise-12）暂停 / 恢复重复的事（[14]：不到点、prune 留着、恢复排到下一次、能取消）、推迟 / 改时间的边界（[15]）。
+（v0.3.0，统一做法十一.4）暂停到某个点、到点自己恢复（wake_paused）、推迟的撤销（unsnooze）（[20]）。"""
 
 import asyncio
 import json
@@ -23,7 +24,7 @@ import fishkit as fk  # noqa: E402
 from core import clock as ck  # noqa: E402
 from core import store as stm  # noqa: E402
 from core.store import Store  # noqa: E402
-from core.table import Gap, Table, cron_daily, iso_epoch, ref_num, same_as_future, same_thing, seen_in  # noqa: E402
+from core.table import Gap, Table, ref_num, same_thing, seen_in  # noqa: E402
 
 RES = []
 BJ = ck.BEIJING
@@ -292,32 +293,6 @@ check(v["status_text"] == "做了（它自己说做完了）" and tb.view(q, NOW
       "面板上写「做了（它自己说做完了）」（面板打的勾、到点做的照旧写「做了」）", v["status_text"])
 tb.prune(NOW + 4 * 86400)
 check(q["status"] == "expired" and p["status"] == "done", "没结案的那件照旧 3 天过期；结了案的不会被改成过期")
-
-print("\n[8c AstrBot 自带的定时任务（future_task）这一轮定了什么：比时间（promise-02）]")
-check(cron_daily("0 8 * * *") == (8, 0) and cron_daily(" 30 22 * * * ") == (22, 30), "「分 时 * * *」→ (时, 分)")
-check(all(cron_daily(x) is None for x in ("0 8 * * mon-fri", "0 8 1 * *", "*/5 * * * *", "0 8,20 * * *", "0 25 * * *", "61 8 * * *", "0 0 8 * * *", "", None)),
-      "别的写法（工作日、每月几号、每 5 分钟、一天两次、越界、六段的、空的）一律算不出来 → None（宁可两条也不漏）")
-t8 = at(2026, 11, 9, 8, 0)
-check(iso_epoch("2026-11-09T08:00:00+08:00") == t8 and iso_epoch("2026-11-09T00:00:00+00:00") == t8, "带时区的 run_at：照它写的时区算")
-check(iso_epoch("2026-11-09T08:00:00", BJ) == t8 and iso_epoch("2026-11-09 08:00", BJ) == t8, "不带时区的：按给的时区算（AstrBot 排任务就是按它配置里的时区）")
-check(iso_epoch("2026-11-09T08:00:00", _tz(timedelta(hours=9))) == t8 - 3600, "不带时区 + AstrBot 配的是东京：按东京的 8 点算（早一小时）")
-check(iso_epoch("明天早上8点") is None and iso_epoch("") is None and iso_epoch(None) is None, "看不懂的 run_at → None")
-REC_AT = {"at": t8, "hm": None, "tz": BJ}
-REC_CRON = {"at": None, "hm": (8, 0), "tz": BJ}
-check(same_as_future(t8, None, [REC_AT]) is REC_AT and same_as_future(t8 + 300, None, [REC_AT]) is REC_AT,
-      "一次性的：跟 run_at 一样 / 差 5 分钟 → 就是那一件（让路）")
-check(same_as_future(t8 + 1200, None, [REC_AT]) is None and same_as_future(t8 - 3600, None, [REC_AT]) is None,
-      "回退检查：时间对不上（差 20 分钟 / 一小时）→ 不是同一件，照记")
-check(same_as_future(t8, "daily", [REC_CRON]) is REC_CRON and same_as_future(t8 + 86400 * 3, "weekly", [REC_CRON]) is REC_CRON,
-      "重复的：cron「0 8 * * *」、钟点也是 8:00 → 让路（哪天开始不管）")
-check(same_as_future(t8 + 60, "daily", [REC_CRON]) is None, "重复的：钟点差一分钟（8:01）→ 不让")
-check(same_as_future(t8, None, [REC_CRON]) is None and same_as_future(t8, "daily", [REC_AT]) is None,
-      "一次性的不跟每天的 cron 比、每天的不跟一次性的 run_at 比（让了会漏掉以后那几次）")
-check(same_as_future(at(2026, 11, 9, 7, 0), "daily", [{"at": None, "hm": (8, 0), "tz": _tz(timedelta(hours=9))}]) is not None,
-      "cron 按 AstrBot 排任务的时区算钟点：北京 7:00 = 东京 8:00 → 对得上")
-check(same_as_future(t8, None, None) is None and same_as_future(t8, None, []) is None and same_as_future(None, None, [REC_AT]) is None
-      and same_as_future(t8, None, ["坏了", {"at": "x"}]) is None, "没有记录 / 记录是坏的 / 时间是空的 → 不让（不报错）")
-check(same_as_future(t8, None, [REC_CRON, REC_AT]) is REC_AT, "同一轮定了好几件：挨个比，对上哪件算哪件")
 
 print("\n[9 取消 / 改：只有本人或管理员]")
 tb, logs = fresh()
@@ -742,6 +717,49 @@ check(s2["status"] == "pending" and "pause_why" not in s2 and "paused_by" not in
 tb.pause(s2, NOW + 700, by="面板")
 tb.prune(NOW + 40 * 86400)
 check(s2["status"] == "paused", "管理员自己暂停的（不是插件停的）：照旧一直留着")
+
+print("\n[20 （v0.3.0，统一做法十一.4「这一阵」）暂停到某个点（到点自己恢复）、推迟的撤销]")
+tb, logs = fresh()
+dl, _ = add(tb, what="提醒他背单词", due=at(2026, 11, 9, 8, 0), repeat="daily")
+check(tb.pause(dl, NOW, until=NOW - 1)[0] is None and "已经过了" in tb.pause(dl, NOW, until=NOW - 1)[1] and dl["status"] == "pending",
+      "暂停到的点已经过了：不改")
+r, why = tb.pause(dl, NOW, by="面板", until=at(2026, 11, 11, 21, 30))
+check(r is dl and dl["status"] == "paused" and dl["pause_until"] == at(2026, 11, 11, 21, 30) and [x["n"] for x in tb.paused_until()] == [dl["n"]]
+      and tb.view(dl, NOW)["pause_until"] == dl["pause_until"],
+      "暂停 3 天：状态暂停着、记着到几点（paused_until 列出来，面板「这一阵」用）")
+check(not tb.wake_paused(at(2026, 11, 11, 21, 0)) and dl["status"] == "paused", "还没到点：不动")
+got = tb.wake_paused(at(2026, 11, 11, 21, 31))
+check(got and got[0][0] is dl and got[0][1] and dl["status"] == "pending" and "pause_until" not in dl
+      and ck.fmt(dl["due"], BJ, "%m-%d %H:%M") == "11-12 08:00",
+      "到点自己恢复：接着排下一次（中间 9 号、10 号、11 号 8 点那几次不补）", (got, ck.fmt(dl["due"], BJ, "%m-%d %H:%M")))
+tb.pause(dl, NOW, by="面板")
+check("pause_until" not in dl and not tb.paused_until(), "不带点的暂停 = 一直暂停（不在「这一阵」里，手动恢复）")
+r, why = tb.pause(dl, NOW + 60, by="面板", until=NOW + 86400)
+check(r is dl and dl["pause_until"] == NOW + 86400, "已经暂停着的再给个点：改成暂停到那个点")
+tb.resume(dl, NOW + 120, by="面板")
+check("pause_until" not in dl and dl["status"] == "pending", "手动恢复：到几点那一条一起清掉")
+sd, _ = add(tb, who=XC, what="提醒她喝水", due=NOW + H, repeat="daily")
+tb.stop(sd, "她不在这个群了", NOW)
+check(tb.pause(sd, NOW, until=NOW + 86400)[0] is None and "插件自己停的" in tb.pause(sd, NOW, until=NOW + 86400)[1],
+      "插件自己停掉的（她不在群了）：不能改成到点自己恢复（要接着提醒就手动恢复）")
+pu, _ = add(tb, who=LW, what="提醒他吃药", due=at(2026, 11, 9, 9, 0), repeat="daily", until=at(2026, 11, 10, 9, 0))
+tb.pause(pu, NOW, until=at(2026, 11, 12, 9, 0))
+got = tb.wake_paused(at(2026, 11, 12, 9, 1))
+check(got and not got[0][1] and "过了截止" in got[0][2] and pu["status"] == "done", "暂停着过了截止、到点：这串记成做完了（恢复不成，原因写着）", got)
+one, _ = add(tb, what="提醒他收衣服", due=NOW + H)
+due0 = one["due"]
+tb.snooze(one, 60, NOW)
+check(one["snooze_from"] == due0 and one["due"] == due0 + 3600, "推迟：记着推迟前的那个点（撤销用）")
+r, why = tb.unsnooze(one, NOW + 10, by="面板")
+check(r is one and one["due"] == due0 and "snooze_from" not in one, "撤销推迟：改回原来的点")
+check(tb.unsnooze(one, NOW + 20)[0] is None, "没在推迟（撤过了）：不认")
+tb.snooze(one, 60, NOW)
+tb.edit(one, due=NOW + 5 * H, now=NOW)
+check(tb.unsnooze(one, NOW + 30)[0] is None and "snooze_from" not in one, "推迟以后又改了时间：撤销推迟不再认（不把改的盖掉）")
+rp, _ = add(tb, who=LW, what="提醒他拉伸", due=NOW + H, repeat="daily")
+tb.snooze(rp, 10, NOW)
+tb.done(rp, "拉伸啦", NOW + H + 700)
+check("snooze_from" not in rp and tb.unsnooze(rp, NOW + H + 800)[0] is None, "推迟的那次做过了：撤销不再认（不会把下一次挪回过去的点）")
 
 ok = sum(1 for c_, _ in RES if c_)
 bad = [m for c_, m in RES if not c_]

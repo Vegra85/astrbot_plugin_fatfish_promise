@@ -27,7 +27,11 @@
   —— 字里有，另外单放一份 say：第 8 批「/说到做到」给本人那一行、体检按 cat 分类都读这几个字段）：
   reject：核对没通过（cat 见 core/extract.reject_cat）、表里记不上（满了 / 今天满了…）、抽取超时（timeout）、
           两次都看不懂（unparsable）、名额不够（quota / trip / off / error）；
-  skip：对方是别人家的 AI（ai）；yield：让给了 AstrBot 自带的定时任务（future_task，promise-02）。
+  skip：对方是别人家的 AI（ai）；yield：交给了 AstrBot 自带的定时任务（future_task，promise-02；v0.3.0 起整轮交给它）。
+（v0.3.0，Mario 定的）这一轮模型用 AstrBot 自带的定时任务（future_task）定成了提醒、「这一轮就不记」开着（tasks.yield_to_future_task，
+  默认开）：main.py 那一轮根本不来抽；万一已经交来抽了（send_message_to_user 先发、future_task 后定的那一轮），抽回来也只认「说了去睡」
+  那一类，到点的事 / 没说时间的答应 / 取消 / 改 / 做完了一律不记（_turn_yield），记一条 yield。开关关着 → 不让：两边都记、到点各提醒一次
+  （跟 v0.2 里关掉这一项一样）。
 （promise-01）不是真人发起的那一轮（x["holds_only"]：别的插件 / AstrBot 造的事件）只认约束（它自己说的「我先睡了」）：
   不记到点的事 / 没说时间的答应 / 取消 / 改 / 做完了，也不记「不理某人」（伪事件的发送人是编的）、不记「没记上」。
 （promise-05）x["provisional"]：句尾的「我去睡了」main.py 已经按规则先记上了（那条的编号）。抽回来：
@@ -59,7 +63,7 @@ from ..core.extract import KIND_ALIAS, NOT_LEAVING_WHY, SYSTEM, TYPE_ALIAS, buil
 from ..core.failure import OFFLINE, RISK, RISK_HITS, RISK_HOLD, RISK_WINDOW, TARGET_LEFT, Circuit, Throttle
 from ..core.hold import GONE, KINDS
 from ..core.scene import clean_line, fallback_line, speak_prompt
-from ..core.table import LIVE, Gap, is_group, same_as_future
+from ..core.table import LIVE, Gap, is_group
 from ..core.when import repeat_full
 
 TAG = "[说到做到]"
@@ -70,7 +74,7 @@ SPEAK_POOL = ("speak", "preview")  # 到点那句的每日上限数的是这两�
 REJECT_GAP = 3600  # 「这句没认（到上限 / 熔断 / 填了 0 / 超时 / 对方是 AI）」的事件：同一个对话、同一种原因一小时最多记一条（别把「最近发生的」刷满）
 NO_TEXT = "模型没写出要说的话"
 SAY_CLIP = 20  # 「没记上」事件里机器人那句最多几个字
-TYPE_TEXT = {"task": "到点的事", "promise": "没说时间的答应", "cancel": "取消", "edit": "改", "hold": "约束", "done": "做完了"}
+TYPE_TEXT = {"task": "到点的事", "promise": "没说时间的答应", "cancel": "取消", "edit": "改", "hold": "「说了去睡」这类话", "done": "做完了"}
 
 
 def private_umo(t):
@@ -274,6 +278,19 @@ class Runner:
         for r in resumed:
             say = pv.hide(r.get("say", ""), 20, self.mask)
             self._event("hold", f"{self._where(r.get('conv'))} 机器人说「{say}」→ {r.get('plan')}", now)
+        # （v0.3.0，统一做法十一.4「这一阵」）面板里暂停到某个点的重复提醒：到点自己恢复（中间过掉的几次不补）
+        wake = getattr(h.table, "wake_paused", None)
+        for t, ok, why in (wake(now) if callable(wake) else ()):
+            if ok:
+                self._event("resume", f"#{t['n']}「{self._what(t, 30)}」暂停到点了，自己恢复 → 下一次 {when_text(t['due'], now, h.table.tz)}", now)
+            else:
+                self._event("resume", f"#{t['n']}「{self._what(t, 30)}」暂停到点了：{why}", now)
+        ph = getattr(h, "panel_holds", None)  # 面板设的「先别认答应的事」：到点的清掉（各记一行日志）
+        if ph is not None:
+            try:
+                ph.sweep(now)
+            except Exception as e:  # noqa: BLE001  记日志出错不影响到点的事
+                logger.debug(fk.clip(f"{TAG} 「这一阵」到点清理出错：{e!r}", 200))
         h.table.prune(now)
         if h.tasks_on():
             for t in h.table.due_now(now):
@@ -733,7 +750,7 @@ class Runner:
                 sp.done("extract", False, scope=scope, now=h.now())
             logger.warning(fk.clip(f"{TAG} 抽取没调成（这句不记）：{e!r}", 200))
             if isinstance(e, asyncio.TimeoutError):  # 超时记一条「没记上」（promise-13）；别的失败只进日志（失败不算名额、连着失败会熔断）
-                self._reject(x, "timeout", f"抽取超时（等了 {num(timeout, 30)} 秒）")
+                self._reject(x, "timeout", f"认得太慢（等了 {num(timeout, 30)} 秒）")
             return None
         if sp is not None:
             sp.done("extract", True, resp=getattr(raw, "resp", None), model=pid, prompt_text=SYSTEM + prompt,
@@ -793,6 +810,16 @@ class Runner:
             limit=True,
         )
 
+    def skipped_noted(self, x, why=""):
+        """（v0.3.0，统一做法十一.4）面板「这一阵」设了这里先别认答应的事：它这句像是答应了到点的事 / 没说时间的事 —— 不记、也不去认
+        （不花钱），记一条 skip（cat=noted；面板「最近没记上的」、「/说到做到」里看得到原因），同一个对话一小时最多一条"""
+        self._note(
+            x, "skip", "noted",
+            f"{self._where(x.get('conv'))}「{self._who(x.get('name'), x.get('uid'))}」{why or '面板设了这里先别认答应的事'}："
+            f"这句不记、也没去认：「{self._say(x)}」",
+            limit=True,
+        )
+
     def skipped_ai(self, x):
         """（promise-13）它跟别人家的 AI 答应了到点的事：本来就不进表，这句也没去抽（不花钱）—— 记一条 skip（cat=ai），
         同一个对话一小时最多一条"""
@@ -801,6 +828,24 @@ class Runner:
             f"{self._where(x.get('conv'))}「{self._who(x.get('name'), x.get('uid'))}」是别人家的 AI：跟它约的不进表、没去认：「{self._say(x)}」",
             limit=True,
         )
+
+    def skipped_future(self, x, dropped=()):
+        """（v0.3.0，Mario 定的）这一轮模型用 AstrBot 自带的定时任务定成了提醒：这一轮整个交给 AstrBot —— 不记到点的事 / 没说时间的答应，
+        也不调模型认（main.py 那一轮就不来抽；抽回来才看见的，这里把那几项丢掉）。记一条 yield（cat=future_task；面板「最近没记上的」、
+        「/说到做到」里看得到原因）。dropped：抽回来丢掉的那几项（日志用）"""
+        n = len([a for a in dropped or () if isinstance(a, dict)])
+        logger.info(f"{TAG} {self._where(x.get('conv'))}「{self._who(x.get('name'), x.get('uid'))}」这一轮模型用 AstrBot 自带的定时任务定了提醒："
+                    f"这一轮交给 AstrBot，不记{f'（抽回来的 {n} 项丢掉）' if n else '、也不去认'}")
+        self._note(
+            x, "yield", "future_task",
+            f"{self._where(x.get('conv'))}「{self._who(x.get('name'), x.get('uid'))}」这一轮模型用 AstrBot 自带的定时任务定了提醒："
+            f"这一轮交给 AstrBot，这里不记：「{self._say(x)}」",
+        )
+
+    def _turn_yield(self, x):
+        """（v0.3.0）这一轮整个交给 AstrBot 吗：模型这一轮用 future_task 定成了（x["future"] 是 main.py 记的同一个列表，抽的时候可能才有）、
+        「AstrBot 的定时任务这一轮定了，这一轮就不记」开着（默认开）"""
+        return bool(x.get("future")) and bool(self.h.c("tasks", "yield_to_future_task", True))
 
     async def extract(self, x):
         """x：从事件上抄下来的 {conv, umo, scene, uid, name, admin, ai, bot, user, now, mine, src, future, holds_only, provisional}
@@ -828,7 +873,7 @@ class Runner:
             items = parse(raw2)
             if items is None:
                 logger.warning(f"{TAG} 抽取的回答还是看不懂（这句不记，{len(str(raw2 or ''))} 个字）：{fk.clip(raw2, pv.LOG_SAY)}")
-                self._reject(x, "unparsable", "抽取的回答两次都看不懂")
+                self._reject(x, "unparsable", "认的时候模型回的两次都看不懂")
                 return
         # done（promise-06）只认他自己在这个对话里挂着的没说时间的答应（管理员看得到别人的编号，也不替别人结案）
         proms = [t["n"] for t in x["mine"] if t.get("kind") == "promise" and str(t.get("who", x["uid"])) == str(x["uid"])]
@@ -841,6 +886,12 @@ class Runner:
         if x.get("holds_only"):  # （promise-01）不是真人发起的那一轮：只认约束；别的项不记、也不算「没记上」
             acts = [a for a in acts if a.get("op") == "hold" and a.get("kind") != "ignore"]
             rej = [r for r in rej if hold_item(r[0])]
+        elif self._turn_yield(x):  # （v0.3.0）抽的时候模型这一轮才用 future_task 定成了：这一轮只认「说了去睡」那一类，别的交给 AstrBot
+            dropped = [a for a in acts if a.get("op") != "hold"]
+            acts = [a for a in acts if a.get("op") == "hold"]
+            rej = [r for r in rej if hold_item(r[0])]
+            if dropped or any(not hold_item(it) for it in items if isinstance(it, dict)):
+                self.skipped_future(x, dropped)
         for it, why, tell in rej:
             # （11-27 复查）原因里可能抄着原话片段（「时间没看懂（{when}）」）：跟事件里一样换名字、打掉长数字，按日志的原话长度截短
             logger.info(f"{TAG} {self._where(x['conv'])} 不记：{pv.hide(why, pv.LOG_SAY, self.mask, pv.names_of(x.get('name')))}"
@@ -856,7 +907,7 @@ class Runner:
                 logger.warning(fk.clip(f"{TAG} 记一条出错（别的照记）：{e!r}", 200))
         pid = x.get("provisional")  # apply 认了「人不在」那一项就清掉了：还在 = 抽取没确认它
         if pid and (not gone_said or not_leaving) and h.holds.withdraw(pid, h.now()):
-            self._event("hold_undo", f"{self._where(x['conv'])} 抽取说这句不是要走：规则先记上的那条撤掉了：「{self._say(x)}」", h.now())
+            self._event("hold_undo", f"{self._where(x['conv'])} 后台再认了一遍，这句不是要走：规则先记上的那条撤掉了：「{self._say(x)}」", h.now())
         await self._save(force=True)
 
     def _brief(self, it, name=""):
@@ -873,14 +924,6 @@ class Runner:
         rf = repeat_full(t, self.h.tz)  # 「每天」「每 2 小时，还剩 3 次」
         return f"#{t['n']} {when_text(t['due'], now, self.h.tz)} {t['what']}" + (f"（{rf}）" if rf else "")
 
-    def _yield_to(self, a, x):
-        """（promise-02）这件到点的事，模型这一轮已经用 AstrBot 自带的定时任务（future_task）定了 → 对上的那条记录 / None。
-        tasks.yield_to_future_task 关着 → 不让（两边都记）。只比时间（core/table.same_as_future），不往给模型的状态里加任何话"""
-        h = self.h
-        if not h.c("tasks", "yield_to_future_task", True):
-            return None
-        return same_as_future(a.get("due"), a.get("repeat"), x.get("future"), h.table.c.get("dedupe_sec", 600))
-
     def apply(self, a, x):
         h = self.h
         op, now, conv, uid, name = a["op"], x["now"], x["conv"], x["uid"], x["name"]
@@ -896,12 +939,6 @@ class Runner:
             self._note(x, "skip", "ai", f"{where} 跟别人家的 AI「{who}」约的「{what}」不进表：「{self._say(x)}」")
             return
         if op == "task":
-            fut = self._yield_to(a, x)
-            if fut is not None:
-                logger.info(f"{TAG} {where}「{who}」的「{pv.hide(a.get('what', ''), pv.LOG_SAY, self.mask, nm)}」"
-                            "AstrBot 自带的定时任务（future_task）这一轮已经定了 → 让路，不进表")
-                self._note(x, "yield", "future_task", f"{where}「{who}」的「{what}」让给了 AstrBot 自带的定时任务（future_task）：「{self._say(x)}」")
-                return
             via = a.get("via") or (h.c("tasks", "group_via", "at") if x["scene"] == "group" else "private")
             t, why = h.table.add_task(
                 conv,
